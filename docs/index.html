@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NetDoctor — Domain & Network Health Checker | DNS, SPF, DMARC</title>
+<meta name="description" content="Free domain health checker by Muhammad Naseer. Check DNS records, SPF and DMARC email security instantly, with English and Roman Urdu explanations.">
+<style>
+:root{--bg:#070b14;--panel:#0d1526;--line:#1c2a47;--text:#e6edf7;--muted:#93a4bd;--teal:#2dd4bf;--sky:#38bdf8;--violet:#a78bfa;--bad:#f87171;--warn:#fbbf24;--ok:#34d399}
+*{box-sizing:border-box}body{margin:0;font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:radial-gradient(900px 500px at 80% -10%,rgba(56,189,248,.18),transparent),radial-gradient(700px 420px at 10% 0,rgba(45,212,191,.14),transparent),var(--bg);color:var(--text)}
+.wrap{max-width:920px;margin:0 auto;padding:28px 18px 56px}
+nav{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.logo{font-weight:800;letter-spacing:.02em;font-size:20px}.logo span{background:linear-gradient(90deg,var(--teal),var(--sky),var(--violet));-webkit-background-clip:text;background-clip:text;color:transparent}
+nav a{color:var(--muted);text-decoration:none;font-size:14px}nav a:hover{color:var(--text)}
+h1{font-size:clamp(32px,6vw,54px);line-height:1.05;margin:44px 0 12px}
+h1 .grad{background:linear-gradient(90deg,var(--teal),var(--sky),var(--violet));-webkit-background-clip:text;background-clip:text;color:transparent}
+.sub{color:var(--muted);font-size:17px;line-height:1.6;max-width:680px}
+.card{background:linear-gradient(180deg,rgba(255,255,255,.03),transparent),var(--panel);border:1px solid var(--line);border-radius:18px;padding:20px;margin-top:26px;box-shadow:0 20px 50px rgba(0,0,0,.35)}
+form{display:flex;gap:10px;flex-wrap:wrap}
+input{flex:1;min-width:220px;background:#08101f;border:1px solid var(--line);border-radius:12px;color:var(--text);padding:14px 16px;font-size:16px;outline:none}
+input:focus{border-color:var(--sky)}
+button{background:linear-gradient(90deg,var(--teal),var(--sky));border:0;border-radius:12px;color:#04202b;font-weight:800;padding:14px 22px;font-size:16px;cursor:pointer}
+button:disabled{opacity:.55;cursor:wait}
+.toggle{background:transparent;border:1px solid var(--line);color:var(--muted);padding:9px 14px;font-size:14px}
+.scoreRow{display:flex;align-items:center;gap:22px;flex-wrap:wrap}
+.ring{width:128px;height:128px;border-radius:50%;display:grid;place-items:center;background:conic-gradient(var(--teal) calc(var(--p)*1%),#16233d 0);position:relative;flex:none}
+.ring::after{content:"";position:absolute;inset:10px;border-radius:50%;background:var(--panel)}
+.ring b{position:relative;z-index:1;font-size:30px}.ring small{position:relative;z-index:1;color:var(--muted);display:block;text-align:center}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px;margin-top:16px}
+.tile{border:1px solid var(--line);border-radius:14px;padding:14px;background:rgba(255,255,255,.02)}
+.tile h3{margin:0 0 8px;font-size:14px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.tile p{margin:4px 0;font-size:14px;word-break:break-all;line-height:1.5}
+.ok{color:var(--ok)}.bad{color:var(--bad)}.warn{color:var(--warn)}.muted{color:var(--muted)}
+.finding{border-left:3px solid var(--warn);padding:10px 14px;margin:12px 0;background:rgba(251,191,36,.06);border-radius:0 10px 10px 0}
+.finding.critical,.finding.high{border-color:var(--bad);background:rgba(248,113,113,.06)}
+.finding b{display:block;margin-bottom:4px}.finding span{color:var(--muted);font-size:14px;line-height:1.55;display:block}
+.note{color:var(--muted);font-size:14px;line-height:1.65}
+code{background:#08101f;border:1px solid var(--line);border-radius:8px;padding:2px 7px;font-size:13px}
+footer{margin-top:34px;color:var(--muted);font-size:14px;line-height:1.7}
+.hidden{display:none}
+@media(max-width:560px){form{flex-direction:column}button{width:100%}.toggle{width:auto}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<nav>
+  <div class="logo">Net<span>Doctor</span></div>
+  <div>
+    <button class="toggle" id="langBtn" type="button">Roman Urdu</button>
+    <a href="https://github.com/solohackerzorg/netdoctor">GitHub</a> ·
+    <a href="https://www.linkedin.com/in/realmuhammadnaseer">Muhammad Naseer</a>
+  </div>
+</nav>
+
+<h1 data-en="Is your domain actually healthy?" data-ur="Kya aap ka domain asal me sehatmand hai?">Is your domain actually healthy?</h1>
+<p class="sub" data-en="One check for DNS records and email security (SPF + DMARC), explained in plain English and Roman Urdu. The full CLI also checks TLS certificates, redirects and security headers."
+   data-ur="Ek hi check me DNS records aur email security (SPF + DMARC), asaan English aur Roman Urdu me samjhaya gaya. Full CLI TLS certificate, redirects aur security headers bhi check karta hai.">
+One check for DNS records and email security (SPF + DMARC), explained in plain English and Roman Urdu. The full CLI also checks TLS certificates, redirects and security headers.</p>
+
+<section class="card">
+  <form id="form">
+    <input id="domain" placeholder="example.com" autocomplete="off" spellcheck="false" required>
+    <button id="go" type="submit">Check domain</button>
+  </form>
+  <p class="note" id="status">Only the domain you enter is checked. No port scanning, nothing intrusive.</p>
+</section>
+
+<section class="card hidden" id="report">
+  <div class="scoreRow">
+    <div class="ring" id="ring" style="--p:0"><div><b id="score">–</b><small id="grade"></small></div></div>
+    <div>
+      <h2 id="reportTitle" style="margin:0 0 6px"></h2>
+      <p class="note" id="reportSub"></p>
+      <button class="toggle" id="shareBtn" type="button">Copy share text</button>
+    </div>
+  </div>
+  <div class="grid" id="tiles"></div>
+  <div id="findings"></div>
+  <p class="note">Browser limits mean TLS certificate and security-header checks run in the free CLI:
+  <code>python -m netdoctor yourdomain.com</code></p>
+</section>
+
+<footer>
+Built by <b>Muhammad Naseer</b>, Founder and Chairperson of ASTRIV, Islamabad.
+Open source on <a href="https://github.com/solohackerzorg/netdoctor" style="color:var(--sky)">GitHub</a>.
+If NetDoctor helped you, a star helps other people find it.
+</footer>
+</div>
+
+<script>
+let lang = "en";
+const $ = id => document.getElementById(id);
+$("langBtn").onclick = () => {
+  lang = lang === "en" ? "ur" : "en";
+  $("langBtn").textContent = lang === "en" ? "Roman Urdu" : "English";
+  document.querySelectorAll("[data-en]").forEach(el => el.textContent = el.dataset[lang]);
+};
+function cleanDomain(raw){
+  let v = raw.trim().toLowerCase();
+  try { if (v.includes("://")) v = new URL(v).hostname; } catch(e) {}
+  v = v.split("/")[0].split(":")[0].replace(/^www\./, "").replace(/\.$/, "");
+  return /^[a-z0-9.-]+\.[a-z]{2,}$/.test(v) ? v : null;
+}
+async function doh(name, type){
+  const r = await fetch(`https://dns.google/resolve?name=${encodeURIComponent(name)}&type=${type}`,
+    {headers: {"Accept": "application/dns-json"}});
+  if (!r.ok) throw new Error("DNS lookup failed");
+  const j = await r.json();
+  return (j.Answer || []).map(a => String(a.data).replace(/^"|"$/g, ""));
+}
+$("form").onsubmit = async e => {
+  e.preventDefault();
+  const domain = cleanDomain($("domain").value);
+  if (!domain) { $("status").textContent = "Please enter a valid domain, e.g. example.com"; return; }
+  $("go").disabled = true;
+  $("status").textContent = lang === "ur" ? "Check ho raha hai..." : "Checking...";
+  try {
+    const types = ["A","AAAA","MX","TXT","NS","CNAME"];
+    const records = {};
+    for (const t of types) records[t] = await doh(domain, t);
+    const dmarcTxt = await doh("_dmarc." + domain, "TXT");
+    const spf = records.TXT.find(t => /v=spf1/i.test(t)) || null;
+    const dmarc = dmarcTxt.find(t => /v=dmarc1/i.test(t)) || null;
+    const policy = dmarc ? (dmarc.match(/\bp\s*=\s*(none|quarantine|reject)/i) || [])[1] : null;
+    const findings = [];
+    let score = 100;
+    const add = (sev, pts, en, ur, fixEn, fixUr) => { score -= pts; findings.push({sev, en, ur, fixEn, fixUr}); };
+    if (!records.A.length && !records.AAAA.length)
+      add("critical", 30, "No A or AAAA record", "A ya AAAA record nahi mila",
+          "Add an A record pointing to your server IP.", "A record add karein jo server IP ki taraf ishara kare.");
+    if (!records.NS.length)
+      add("high", 12, "No NS records returned", "NS records nahi mile",
+          "Check nameserver delegation at your registrar.", "Registrar par nameserver delegation check karein.");
+    if (records.MX.length && !spf)
+      add("high", 14, "Email is set up but SPF is missing", "Email hai lekin SPF missing hai",
+          "Add a TXT record: v=spf1 include:_spf.google.com ~all (adjust for your provider).",
+          "TXT record add karein: v=spf1 include:_spf.google.com ~all (provider ke hisaab se badlein).");
+    if (records.MX.length && !dmarc)
+      add("high", 14, "DMARC record is missing", "DMARC record missing hai",
+          "Add _dmarc TXT: v=DMARC1; p=none; rua=mailto:you@example.com, then tighten it.",
+          "_dmarc TXT add karein: v=DMARC1; p=none; rua=mailto:you@example.com, phir sakht karein.");
+    if (policy && policy.toLowerCase() === "none")
+      add("medium", 6, "DMARC policy is p=none (monitor only)", "DMARC policy p=none hai (sirf monitoring)",
+          "Move to p=quarantine, then p=reject.", "p=quarantine, phir p=reject par jayein.");
+    score = Math.max(0, score);
+    const grade = score >= 90 ? "A" : score >= 75 ? "B" : score >= 60 ? "C" : score >= 40 ? "D" : "F";
+    $("report").classList.remove("hidden");
+    $("ring").style.setProperty("--p", score);
+    $("score").textContent = score;
+    $("grade").textContent = "Grade " + grade;
+    $("reportTitle").textContent = domain;
+    $("reportSub").textContent = lang === "ur"
+      ? `DNS aur email security score. ${findings.length} fix item(s) mile.`
+      : `DNS and email security score. ${findings.length} fix item(s) found.`;
+    $("tiles").innerHTML = types.map(t =>
+      `<div class="tile"><h3>${t}</h3>${records[t].length
+        ? records[t].slice(0,4).map(v => `<p>${v.replace(/</g,"&lt;")}</p>`).join("")
+        : `<p class="muted">none</p>`}</div>`).join("")
+      + `<div class="tile"><h3>SPF</h3><p class="${spf ? "ok" : "bad"}">${spf ? spf.replace(/</g,"&lt;") : "missing"}</p></div>`
+      + `<div class="tile"><h3>DMARC</h3><p class="${dmarc ? "ok" : "bad"}">${dmarc ? dmarc.replace(/</g,"&lt;") : "missing"}</p></div>`;
+    $("findings").innerHTML = findings.length ? findings.map(f =>
+      `<div class="finding ${f.sev}"><b>${lang === "ur" ? f.ur : f.en}</b>
+       <span>${lang === "ur" ? f.fixUr : f.fixEn}</span></div>`).join("")
+      : `<p class="ok"><b>No DNS or email issues found. Domain sehatmand hai.</b></p>`;
+    $("shareBtn").onclick = async () => {
+      const text = `${domain} scored ${score}/100 (Grade ${grade}) on NetDoctor by Muhammad Naseer. Check your domain: https://solohackerzorg.github.io/netdoctor/`;
+      try { await navigator.clipboard.writeText(text); $("shareBtn").textContent = "Copied"; }
+      catch(e) { $("shareBtn").textContent = text; }
+    };
+    $("status").textContent = lang === "ur" ? "Check complete." : "Check complete.";
+  } catch (err) {
+    $("status").textContent = "Check failed: " + err.message + ". Please try again.";
+  } finally {
+    $("go").disabled = false;
+  }
+};
+</script>
+</body>
+</html>
