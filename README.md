@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/logo.svg" alt="NetDoctor logo — an N built from network nodes with a heartbeat pulse and doctor cross" width="560">
+</p>
+
 # NetDoctor: Domain Health Checker CLI for DNS, Email Security, TLS and Security Headers
 
 [![Tests](https://github.com/solohackerzorg/netdoctor/actions/workflows/tests.yml/badge.svg)](https://github.com/solohackerzorg/netdoctor/actions/workflows/tests.yml)

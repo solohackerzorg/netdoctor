@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 180" role="img" aria-label="NetDoctor logo">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#00ff9d"/>
+      <stop offset=".55" stop-color="#00e5ff"/>
+      <stop offset="1" stop-color="#7c5cff"/>
+    </linearGradient>
+    <filter id="glow" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="4" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <!-- terminal tile -->
+  <rect x="14" y="18" width="144" height="144" rx="30" fill="#04120d" stroke="url(#g)" stroke-width="3"/>
+  <rect x="14" y="18" width="144" height="144" rx="30" fill="none" stroke="#00ff9d" stroke-opacity=".18" stroke-width="10"/>
+  <!-- N made of network nodes, diagonal breaks into a heartbeat pulse -->
+  <g filter="url(#glow)" fill="none" stroke="url(#g)" stroke-width="9" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M48 128 V52"/>
+    <path d="M48 52 L76 88 L88 66 L98 104 L124 128"/>
+    <path d="M124 128 V52"/>
+  </g>
+  <!-- stethoscope earpieces / network nodes -->
+  <g fill="#04120d" stroke="#00ff9d" stroke-width="5">
+    <circle cx="48" cy="52" r="11"/>
+    <circle cx="124" cy="52" r="11"/>
+    <circle cx="48" cy="128" r="9"/>
+    <circle cx="124" cy="128" r="9"/>
+  </g>
+  <!-- doctor cross in the pulse node -->
+  <circle cx="88" cy="66" r="14" fill="#00ff9d"/>
+  <path d="M88 58 v16 M80 66 h16" stroke="#04120d" stroke-width="5" stroke-linecap="round"/>
+  <!-- wordmark -->
+  <text x="186" y="94" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="58" font-weight="800" letter-spacing="-1" fill="#eafff3">Net<tspan fill="#00ff9d">Doctor</tspan><tspan fill="#00e5ff">_</tspan></text>
+  <text x="190" y="130" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="19" letter-spacing="3.5" fill="#7fae9b">DOMAIN HEALTH · DNS · EMAIL · TLS</text>
+</svg>
