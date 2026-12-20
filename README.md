@@ -117,7 +117,7 @@ Tests are offline with mocked DNS, HTTP and TLS, so they run anywhere in seconds
 
 ## Author
 
-Built by **Muhammad Naseer**, Founder and Chairperson of ASTRIV, Islamabad. I work across cybersecurity, artificial intelligence and education technology, and contribute to open source projects including jwcrypto and gosec.
+Built by **Muhammad Naseer**, Founder and Chairperson of ASTRIV. I work across cybersecurity, artificial intelligence and education technology, and contribute to open source projects including jwcrypto and gosec.
 
 - GitHub: https://github.com/solohackerzorg
 - LinkedIn: https://www.linkedin.com/in/realmuhammadnaseer
