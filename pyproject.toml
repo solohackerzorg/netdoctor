@@ -4,13 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "netdoctor"
-version = "1.0.0"
-description = "Domain health checker CLI for DNS, SPF, DMARC, TLS certificate, redirects and security headers, with English and Roman Urdu fix explanations."
+version = "2.0.0"
+description = "Domain health checker CLI for DNS, SPF, DMARC, TLS certificate, redirects and security headers, with category scores and copy-paste fixes."
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
 authors = [{ name = "Muhammad Naseer" }]
-keywords = ["dns", "domain-health", "spf", "dmarc", "tls", "ssl-certificate", "security-headers", "networking", "cli", "diagnostics"]
+keywords = ["dns", "domain-health", "spf", "dmarc", "dkim", "tls", "ssl-certificate", "security-headers", "networking", "cli", "diagnostics"]
 classifiers = [
   "Environment :: Console",
   "Intended Audience :: Developers",

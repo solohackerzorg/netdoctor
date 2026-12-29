@@ -2,7 +2,9 @@ import datetime
 
 import pytest
 
-from netdoctor.checks import dns_checks, http_check, normalize_domain, score_report, tls_check
+from netdoctor.checks import (analyze_email_headers, blacklist_check, ct_log, dns_checks,
+                              fingerprint, http_check, normalize_domain, score_report,
+                              spf_analysis, tls_check)
 from netdoctor.cli import main, render
 
 
@@ -22,6 +24,12 @@ def fake_query(domain, rtype):
         ("example.com", "NS"): ["ns1.example.com."],
         ("example.com", "CNAME"): [],
         ("_dmarc.example.com", "TXT"): ["v=DMARC1; p=reject; rua=mailto:dmarc@example.com"],
+        ("example.com", "CAA"): ['0 issue "letsencrypt.org"'],
+        ("example.com", "DS"): ["12345 13 2 ABCDEF"],
+        ("google._domainkey.example.com", "TXT"): ["v=DKIM1; k=rsa; p=" + "A"*64],
+        ("default._bimi.example.com", "TXT"): ["v=BIMI1; l=https://example.com/logo.svg"],
+        ("_mta-sts.example.com", "TXT"): ["v=STSv1; id=1"],
+        ("_smtp._tls.example.com", "TXT"): ["v=TLSRPTv1; rua=mailto:tlsrpt@example.com"],
     }
     return data.get((domain, rtype), [])
 
@@ -79,9 +87,11 @@ def test_http_redirect_chain_and_headers():
 def healthy_inputs():
     dns = dns_checks("example.com", query_fn=fake_query)
     tls = tls_check("example.com", connector=lambda d, t: (future_cert(90), "TLSv1.3", "TLS_AES"))
-    headers = {k: "x" for k in [
-        "strict-transport-security", "content-security-policy", "x-frame-options",
-        "x-content-type-options", "referrer-policy", "permissions-policy"]}
+    headers = {"strict-transport-security": "max-age=63072000; includeSubDomains; preload",
+               "content-security-policy": "default-src 'self'",
+               "x-frame-options": "SAMEORIGIN", "x-content-type-options": "nosniff",
+               "referrer-policy": "strict-origin-when-cross-origin",
+               "permissions-policy": "camera=()"}
     http = {"ok": True, "status": 200, "final_url": "https://example.com/",
             "redirects": [], "headers": headers, "response_ms": 120,
             "http_redirects_to_https": True, "error": None}
@@ -94,9 +104,10 @@ def test_score_healthy_domain_is_a():
     assert report["findings"] == []
 
 
-def test_score_broken_domain_deducts_and_explains_bilingual():
-    dns = {"records": {t: [] for t in ("A", "AAAA", "MX", "TXT", "NS", "CNAME")},
-           "errors": {}, "spf": None, "dmarc": None, "dmarc_policy": None}
+def test_score_broken_domain_deducts_and_explains():
+    dns = {"records": {t: [] for t in ("A", "AAAA", "MX", "TXT", "NS", "CNAME", "CAA")},
+           "errors": {}, "spf": None, "dmarc": None, "dmarc_policy": None,
+           "dkim": [], "caa": [], "dnssec": {"signed": False}, "dangling": []}
     tls = {"ok": False, "protocol": None, "cipher": None, "issuer": None,
            "subject": None, "expires": None, "days_left": None, "error": "refused"}
     http = {"ok": False, "status": None, "final_url": None, "redirects": [],
@@ -105,17 +116,61 @@ def test_score_broken_domain_deducts_and_explains_bilingual():
     assert report["score"] < 50 and report["grade"] in ("D", "F")
     ids = {f["id"] for f in report["findings"]}
     assert {"no-address", "tls-fail", "header-strict-transport-security"} <= ids
-    assert all(f["title_ur"] and f["fix_ur"] for f in report["findings"])
+    assert all(f["title"] and f["fix"] and f["category"] in report["categories"]
+               for f in report["findings"])
 
 
-def test_render_contains_banner_score_and_roman_urdu():
+def test_render_contains_banner_score_and_categories():
     report = score_report("example.com", *healthy_inputs())
     text = render(report, color=False)
     assert "Muhammad Naseer" in text
     assert "Score" in text and "100/100" in text
-    assert "sehatmand" in text
+    assert "healthy" in text and "Email" in text
 
 
 def test_cli_invalid_domain_exit_2(capsys):
     assert main(["not a domain"]) == 2
     assert "Invalid domain" in capsys.readouterr().err
+
+
+def test_v2_email_and_dns_extras():
+    dns = dns_checks("example.com", query_fn=fake_query)
+    assert dns["dkim"] and dns["dkim"][0]["selector"] == "google"
+    assert dns["bimi"] and dns["mta_sts"] and dns["tls_rpt"]
+    assert dns["caa"] and dns["dnssec"]["signed"]
+    assert spf_analysis("v=spf1 +all")["all"] == "+all"
+    assert spf_analysis("v=spf1 " + "include:x.example " * 11 + "-all")["over_lookup_limit"]
+
+
+def test_dangling_cname_and_blacklist():
+    def q(d, t):
+        if (d, t) == ("dev.example.com", "CNAME"):
+            return ["gone.herokuapp.com."]
+        if d.endswith("zen.spamhaus.org") and t == "A":
+            return ["127.0.0.2"]
+        return fake_query(d, t)
+    dns = dns_checks("example.com", query_fn=q)
+    assert dns["dangling"] == [{"host": "dev.example.com", "target": "gone.herokuapp.com"}]
+    bl = blacklist_check("example.com", ["1.2.3.4"], query_fn=q)
+    assert bl["listed"] and bl["listed"][0]["ip"] == "1.2.3.4"
+
+
+def test_email_header_analyzer_and_fingerprint():
+    raw = ("From: A <a@example.com>\nReturn-Path: <bounce@example.com>\n"
+           "Authentication-Results: mx; spf=pass; dkim=pass; dmarc=pass\n"
+           "Received: from a by b\nReceived: from c by d\nMessage-ID: <1@example.com>\n")
+    r = analyze_email_headers(raw)
+    assert r["spf"] == r["dkim"] == r["dmarc"] == "pass"
+    assert r["aligned"] and r["received_hops"] == 2
+    fp = fingerprint({"Server": "cloudflare", "CF-Ray": "x", "X-Powered-By": "PHP/8.3"})
+    assert fp["cdn_waf"] == "Cloudflare" and "PHP/8.3" in fp["technology"]
+
+
+def test_ct_log_parses_rows():
+    import io, json
+    rows = [{"name_value": "example.com\nwww.example.com", "issuer_name": "Test CA"}]
+    class Resp(io.BytesIO):
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+    ct = ct_log("example.com", opener=lambda req, timeout=0: Resp(json.dumps(rows).encode()))
+    assert ct["ok"] and ct["name_count"] == 2

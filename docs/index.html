@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>NetDoctor — Domain &amp; Network Health Checker | DNS, SPF, DMARC</title>
-<meta name="description" content="Free domain health checker by Muhammad Naseer. Check DNS records, SPF and DMARC email security instantly, with English and Roman Urdu explanations.">
+<title>NetDoctor v2 — Domain Health Checker | DNS, Email, TLS, Headers</title>
+<meta name="description" content="Free domain health checker by Muhammad Naseer. Check DNS, SPF, DKIM, DMARC, CAA, DNSSEC, BIMI, MTA-STS and subdomains instantly, with category scores and copy-paste fixes.">
 <link rel="icon" type="image/svg+xml" href="favicon.svg">
 <meta property="og:title" content="NetDoctor — Is your domain actually healthy?">
-<meta property="og:description" content="DNS, SPF and DMARC health check with a score and plain fixes in English and Roman Urdu. By Muhammad Naseer.">
+<meta property="og:description" content="DNS and email security health check with category scores and copy-paste fixes. By Muhammad Naseer.">
 <meta property="og:image" content="https://solohackerzorg.github.io/netdoctor/logo.svg">
 <style>
 :root{
@@ -135,6 +135,9 @@ h1 .u{box-shadow:inset 0 -.32em 0 rgba(0,229,255,.28)}
 .tile p{margin:4px 0;font-family:var(--mono);font-size:12.8px;word-break:break-all;line-height:1.6;color:#c9e8d8}
 .tile p.none{color:var(--dim)}
 .ok{color:var(--green)} .bad{color:var(--bad)} .warn{color:var(--warn)}
+.catbar{height:8px;background:#0e2a1e;border-radius:99px;overflow:hidden;margin-top:8px}
+.catbar i{display:block;height:100%;background:linear-gradient(90deg,var(--green),var(--cyan));border-radius:99px;transition:width 1s}
+.fixrec{font-family:var(--mono);font-size:12.5px;color:var(--cyan);background:#020b07;border:1px solid var(--line);border-radius:7px;padding:8px 10px;margin-top:8px;word-break:break-all}
 .finding{border:1px solid var(--line);border-left:3px solid var(--warn);padding:13px 16px;margin:12px 0;
   background:rgba(255,200,87,.05);border-radius:0 10px 10px 0}
 .finding.critical,.finding.high{border-left-color:var(--bad);background:rgba(255,84,112,.05)}
@@ -188,7 +191,6 @@ footer .sig{color:var(--muted)}
     </span>
   </a>
   <div class="navlinks">
-    <button class="toggle" id="langBtn" type="button">[ Roman Urdu ]</button>
     <a href="https://github.com/solohackerzorg/netdoctor">~/github</a>
     <a href="https://www.linkedin.com/in/realmuhammadnaseer">~/author</a>
   </div>
@@ -196,16 +198,14 @@ footer .sig{color:var(--muted)}
 
 <header class="hero">
   <div>
-    <p class="kicker" data-en="dns · spf · dmarc · live check" data-ur="dns · spf · dmarc · live check">dns · spf · dmarc · live check</p>
-    <h1 data-en-html="Your site loads fine. But is your domain <span class='hl'>actually</span> <span class='u'>healthy?</span>"
-        data-ur-html="Website khul jati hai. Lekin kya domain <span class='hl'>asal me</span> <span class='u'>sehatmand</span> hai?">Your site loads fine. But is your domain <span class="hl">actually</span> <span class="u">healthy?</span></h1>
-    <p class="sub" data-en="Most domains look fine in a browser while their email can be spoofed and their DNS quietly rots. NetDoctor checks the records that matter and explains every fix in plain English and Roman Urdu. No jargon wall, no fake results."
-       data-ur="Zyada tar domains browser me theek lagte hain, lekin un ki email spoof ho sakti hai aur DNS andar se kharab hota hai. NetDoctor asal records check karta hai aur har fix asaan English aur Roman Urdu me samjhata hai. Na jargon ki deewar, na fake result.">
-    Most domains look fine in a browser while their email can be spoofed and their DNS quietly rots. NetDoctor checks the records that matter and explains every fix in plain English and Roman Urdu. No jargon wall, no fake results.</p>
+    <p class="kicker">dns · email · tls · headers · v2 live check</p>
+    <h1>Your site loads fine. But is your domain <span class="hl">actually</span> <span class="u">healthy?</span></h1>
+    <p class="sub">
+    Most domains look fine in a browser while their email can be spoofed and their DNS quietly rots. NetDoctor checks the records that matter and explains every fix in plain English, with copy-paste records. No jargon wall, no fake results.</p>
     <div class="chips">
-      <span class="chip"><b>DNS</b> A · AAAA · MX · TXT · NS · CNAME</span>
-      <span class="chip"><b>EMAIL</b> SPF + DMARC policy</span>
-      <span class="chip"><b>SCORE</b> 0–100 with fixes</span>
+      <span class="chip"><b>DNS</b> A · MX · CAA · DNSSEC · subdomains</span>
+      <span class="chip"><b>EMAIL</b> SPF · DKIM · DMARC · BIMI · MTA-STS</span>
+      <span class="chip"><b>SCORE</b> category scores + copy-paste fixes</span>
       <span class="chip"><b>CLI</b> TLS + security headers</span>
     </div>
   </div>
@@ -218,8 +218,7 @@ footer .sig{color:var(--muted)}
     </div>
     <div class="termbody">
       <p class="promptline"><span class="user">muhammad@astriv</span>:<span class="host">~/netdoctor</span>$ ./netdoctor --help<br>
-      <span data-en="checks DNS + email security. only the domain you type. no port scanning, nothing intrusive."
-            data-ur="DNS + email security check karta hai. sirf wahi domain jo aap likhen. no port scanning, kuch intrusive nahi.">checks DNS + email security. only the domain you type. no port scanning, nothing intrusive.</span></p>
+      <span>checks DNS + email security + exposure. only the domain you type. no port scanning, nothing intrusive.</span></p>
       <form id="form">
         <div class="cmd">
           <span class="pfx">$ netdoctor check</span>
@@ -228,13 +227,12 @@ footer .sig{color:var(--muted)}
         </div>
       </form>
       <div class="tryrow">
-        <span data-en="try:" data-ur="try karein:">try:</span>
+        <span>try:</span>
         <button class="try" type="button" data-domain="github.com">github.com</button>
         <button class="try" type="button" data-domain="example.com">example.com</button>
         <button class="try" type="button" data-domain="wikipedia.org">wikipedia.org</button>
       </div>
-      <p class="hint" id="status" data-en="press RUN — the scan below is real, straight from public DNS."
-         data-ur="RUN dabayein — neeche wala scan asal hai, seedha public DNS se.">press RUN — the scan below is real, straight from public DNS.</p>
+      <p class="hint" id="status">press RUN — the scan below is real, straight from public DNS.</p>
       <div id="scanlog" aria-live="polite"></div>
     </div>
   </section>
@@ -260,31 +258,28 @@ footer .sig{color:var(--muted)}
       <button class="sharebtn" id="shareBtn" type="button">[ copy share text ]</button>
     </div>
   </div>
+  <div class="grid" id="cats"></div>
   <div class="grid" id="tiles"></div>
   <div id="findings" style="margin-top:16px"></div>
-  <p class="note clinote" data-en-html="Honest limit: browsers cannot read TLS certificates or arbitrary response headers, so this page does not fake them. The free CLI checks those too — <code>python -m netdoctor yourdomain.com</code>"
-     data-ur-html="Imaandar had: browser TLS certificate aur har response header nahi parh sakta, is lie ye page un ka fake result nahi dikhata. Free CLI wo bhi check karta hai — <code>python -m netdoctor yourdomain.com</code>">
+  <p class="note clinote">
   Honest limit: browsers cannot read TLS certificates or arbitrary response headers, so this page does not fake them. The free CLI checks those too — <code>python -m netdoctor yourdomain.com</code></p>
 </section>
 
 <section class="strip">
   <article>
     <h3>01 / what it reads</h3>
-    <p data-en="Public DNS over HTTPS — the same records anyone can look up. A, AAAA, MX, TXT, NS, CNAME, plus the SPF and DMARC records that decide whether your email can be forged."
-       data-ur="Public DNS, HTTPS ke zariye — wahi records jo koi bhi dekh sakta hai. A, AAAA, MX, TXT, NS, CNAME, aur SPF/DMARC jo tay karte hain ke aap ki email forge ho sakti hai ya nahi.">
-    Public DNS over HTTPS — the same records anyone can look up. A, AAAA, MX, TXT, NS, CNAME, plus the SPF and DMARC records that decide whether your email can be forged.</p>
+    <p>
+    Public DNS over HTTPS — A, AAAA, MX, TXT, NS, CNAME, CAA, DNSSEC, plus SPF, DKIM, DMARC, BIMI, MTA-STS and TLS-RPT: the records that decide whether your email can be forged.</p>
   </article>
   <article>
     <h3>02 / what it never does</h3>
-    <p data-en="No port scanning. No probing. No touching anything except the one domain you type. It is a stethoscope, not a crowbar."
-       data-ur="No port scanning. No probing. Sirf wahi ek domain jo aap likhen. Ye stethoscope hai, crowbar nahi.">
+    <p>
     No port scanning. No probing. No touching anything except the one domain you type. It is a stethoscope, not a crowbar.</p>
   </article>
   <article>
     <h3>03 / go deeper</h3>
-    <p data-en="The CLI adds TLS expiry warnings, redirect chains and security headers, in your terminal, on PC or phone. Zero dependencies, Python only."
-       data-ur="CLI TLS expiry warning, redirect chain aur security headers bhi deta hai, aap ke terminal me, PC ya phone par. Zero dependencies, sirf Python.">
-    The CLI adds TLS expiry warnings, redirect chains and security headers, in your terminal, on PC or phone. Zero dependencies, Python only.</p>
+    <p>
+    The CLI adds TLS depth, security headers, fingerprinting, CT logs and an email header analyzer, in your terminal. Zero dependencies, Python only.</p>
   </article>
 </section>
 
@@ -293,165 +288,201 @@ footer .sig{color:var(--muted)}
   built by <b style="color:var(--text)">Muhammad Naseer</b> — founder &amp; chairperson, ASTRIV ·
   <a href="https://github.com/solohackerzorg/netdoctor">github.com/solohackerzorg/netdoctor</a> ·
   <a href="https://www.linkedin.com/in/realmuhammadnaseer">linkedin</a><br>
-  <span data-en="if NetDoctor caught something on your domain, a GitHub star helps the next person find it."
-        data-ur="agar NetDoctor ne aap ke domain par kuch pakra, to GitHub star agle bande ko isay dhoondne me madad karega.">if NetDoctor caught something on your domain, a GitHub star helps the next person find it.</span>
+  <span>if NetDoctor caught something on your domain, a GitHub star helps the next person find it.</span>
 </footer>
 </div>
 
 <script>
-let lang = "en";
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-
-$("langBtn").onclick = () => {
-  lang = lang === "en" ? "ur" : "en";
-  $("langBtn").textContent = lang === "en" ? "[ Roman Urdu ]" : "[ English ]";
-  document.querySelectorAll("[data-en]").forEach(el => el.textContent = el.dataset[lang]);
-  document.querySelectorAll("[data-en-html]").forEach(el => el.innerHTML = el.dataset[lang + "Html"]);
-};
-
 document.querySelectorAll(".try").forEach(b => b.onclick = () => {
-  $("domain").value = b.dataset.domain;
-  $("form").requestSubmit();
+  $("domain").value = b.dataset.domain; $("form").requestSubmit();
 });
-
 function cleanDomain(raw){
   let v = raw.trim().toLowerCase();
   try { if (v.includes("://")) v = new URL(v).hostname; } catch(e) {}
   v = v.split("/")[0].split(":")[0].replace(/^www\./, "").replace(/\.$/, "");
   return /^[a-z0-9.-]+\.[a-z]{2,}$/.test(v) ? v : null;
 }
-
 async function doh(name, type){
   const r = await fetch(`https://dns.google/resolve?name=${encodeURIComponent(name)}&type=${type}`,
     {headers: {"Accept": "application/dns-json"}});
   if (!r.ok) throw new Error("DNS lookup failed");
   const j = await r.json();
-  return (j.Answer || []).map(a => String(a.data).replace(/^"|"$/g, ""));
+  const answers = (j.Answer || []).map(a => {
+    const chunks = String(a.data).match(/"([^"]*)"/g);
+    return chunks ? chunks.map(c => c.slice(1,-1)).join("") : String(a.data).replace(/^"|"$/g, "");
+  });
+  return {answers, ad: !!j.AD, status: j.Status};
 }
-
-/* terminal scan log: every line is a real step that just happened */
 const logEl = $("scanlog");
 function logLine(html){
   const d = document.createElement("div");
-  d.className = "ln"; d.innerHTML = html;
-  logEl.appendChild(d);
-  return d;
+  d.className = "ln"; d.innerHTML = html; logEl.appendChild(d); return d;
 }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+const SELECTORS = ["google","default","selector1","selector2","k1","mail","dkim","s1","s2","zoho","protonmail","fm1"];
+const SUBS = ["www","mail","api","dev","staging","admin","vpn","blog","shop","app","portal","webmail","remote","test"];
 
 $("form").onsubmit = async e => {
   e.preventDefault();
   const domain = cleanDomain($("domain").value);
-  if (!domain) {
-    $("status").textContent = lang === "ur"
-      ? "sahi domain likhen, jaise example.com"
-      : "enter a valid domain, e.g. example.com";
-    return;
-  }
-  $("go").disabled = true;
-  $("go").textContent = "SCANNING…";
+  if (!domain) { $("status").textContent = "enter a valid domain, e.g. example.com"; return; }
+  $("go").disabled = true; $("go").textContent = "SCANNING…";
   $("report").classList.add("hidden");
-  logEl.style.display = "block";
-  logEl.innerHTML = "";
+  logEl.style.display = "block"; logEl.innerHTML = "";
   logLine(`<span class="dim">$</span> netdoctor check <b>${esc(domain)}</b>`);
   try {
-    const types = ["A","AAAA","MX","TXT","NS","CNAME"];
-    const records = {};
+    const types = ["A","AAAA","MX","TXT","NS","CNAME","CAA"];
+    const records = {}; let adFlag = false;
     for (const t of types) {
       const ln = logLine(`<span class="run"><span class="spin">◐</span></span> <span class="dim">[dns]</span> querying ${t} …`);
-      records[t] = await doh(domain, t);
+      const res = await doh(domain, t); records[t] = res.answers; if (t === "A") adFlag = res.ad;
       const n = records[t].length;
-      ln.innerHTML = n
-        ? `<span class="ok">[✓]</span> <span class="dim">[dns]</span> ${t} — ${n} record${n > 1 ? "s" : ""}`
-        : `<span class="warn">[-]</span> <span class="dim">[dns]</span> ${t} — none`;
+      ln.innerHTML = n ? `<span class="ok">[✓]</span> <span class="dim">[dns]</span> ${t} — ${n} record${n>1?"s":""}`
+                       : `<span class="warn">[-]</span> <span class="dim">[dns]</span> ${t} — none`;
     }
-    const dmarcLn = logLine(`<span class="run"><span class="spin">◐</span></span> <span class="dim">[mail]</span> querying _dmarc TXT …`);
-    const dmarcTxt = await doh("_dmarc." + domain, "TXT");
+    const ds = (await doh(domain, "DS")).answers;
+    const dnssec = ds.length > 0 || adFlag;
+    const mailLn = logLine(`<span class="run"><span class="spin">◐</span></span> <span class="dim">[mail]</span> SPF · DKIM selectors · DMARC · BIMI · MTA-STS · TLS-RPT …`);
     const spf = records.TXT.find(t => /v=spf1/i.test(t)) || null;
-    const dmarc = dmarcTxt.find(t => /v=dmarc1/i.test(t)) || null;
-    const policy = dmarc ? (dmarc.match(/\bp\s*=\s*(none|quarantine|reject)/i) || [])[1] : null;
-    dmarcLn.innerHTML = `<span class="${spf ? "ok" : "bad"}">[${spf ? "✓" : "✗"}]</span> <span class="dim">[mail]</span> SPF ${spf ? "found" : "missing"}`
-      + ` · <span class="${dmarc ? "ok" : "bad"}">[${dmarc ? "✓" : "✗"}]</span> DMARC ${dmarc ? "p=" + esc((policy || "?").toLowerCase()) : "missing"}`;
+    const dmarc = (await doh("_dmarc."+domain, "TXT")).answers.find(t => /v=dmarc1/i.test(t)) || null;
+    const policy = dmarc ? ((dmarc.match(/\bp\s*=\s*(none|quarantine|reject)/i)||[])[1]||"").toLowerCase() : null;
+    const dkim = [];
+    for (const sel of SELECTORS) {
+      const txts = (await doh(`${sel}._domainkey.${domain}`, "TXT")).answers;
+      if (txts.some(t => /v=dkim1/i.test(t) || /\bp\s*=\s*[A-Za-z0-9+/=]{20,}/.test(t))) dkim.push(sel);
+    }
+    const bimi = (await doh("default._bimi."+domain, "TXT")).answers.find(t => /v=bimi1/i.test(t)) || null;
+    const mtasts = (await doh("_mta-sts."+domain, "TXT")).answers.find(t => /v=stsv1/i.test(t)) || null;
+    const tlsrpt = (await doh("_smtp._tls."+domain, "TXT")).answers.find(t => /v=tlsrptv1/i.test(t)) || null;
+    mailLn.innerHTML = `<span class="${spf?"ok":"bad"}">[${spf?"✓":"✗"}]</span> <span class="dim">[mail]</span> SPF ${spf?"found":"missing"}`
+      + ` · DKIM ${dkim.length?esc(dkim.join(",")):"none"} · DMARC ${dmarc?"p="+esc(policy||"?"):"missing"}`
+      + ` · BIMI ${bimi?"✓":"✗"} · MTA-STS ${mtasts?"✓":"✗"} · TLS-RPT ${tlsrpt?"✓":"✗"}`;
+    const subLn = logLine(`<span class="run"><span class="spin">◐</span></span> <span class="dim">[exposure]</span> common subdomains + dangling CNAME …`);
+    const subs = [], dangling = [];
+    for (const sub of SUBS) {
+      const host = `${sub}.${domain}`;
+      const a = (await doh(host, "A")).answers, cn = (await doh(host, "CNAME")).answers;
+      if (a.length || cn.length) {
+        subs.push({host, target: (cn[0] || a[0] || "")});
+        for (const target of cn) {
+          const t = target.replace(/\.$/, "");
+          const ta = (await doh(t, "A")).answers, tc = (await doh(t, "CNAME")).answers;
+          if (!ta.length && !tc.length) dangling.push({host, target: t});
+        }
+      }
+    }
+    subLn.innerHTML = `<span class="${dangling.length?"bad":"ok"}">[${dangling.length?"✗":"✓"}]</span> <span class="dim">[exposure]</span> ${subs.length} subdomain(s) found · ${dangling.length} dangling`;
+    let listed = [];
+    for (const ip of records.A.filter(x => /^\d+\.\d+\.\d+\.\d+$/.test(x))) {
+      const rev = ip.split(".").reverse().join(".");
+      const ans = (await doh(`${rev}.zen.spamhaus.org`, "A")).answers.filter(x => x.startsWith("127.0.0."));
+      if (ans.length) listed.push(ip);
+    }
+    let ct = null;
+    try {
+      const r = await fetch(`https://crt.sh/?q=%25.${encodeURIComponent(domain)}&output=json`);
+      if (r.ok) { const rows = await r.json();
+        const names = new Set(rows.flatMap(x => String(x.name_value||"").split("\n").map(n=>n.trim().toLowerCase()).filter(Boolean)));
+        ct = {certs: rows.length, names: names.size}; }
+    } catch(e) {}
+    logLine(`<span class="ok">[✓]</span> <span class="dim">[done]</span> blacklist ${listed.length?"LISTED":"clean"}${ct?` · CT log ${ct.certs} certs / ${ct.names} hostnames`:" · CT log unavailable"}`);
 
     const findings = [];
-    let score = 100;
-    const add = (sev, pts, en, ur, fixEn, fixUr) => { score -= pts; findings.push({sev, en, ur, fixEn, fixUr}); };
+    const cats = {dns:100, email:100};
+    const add = (cat, sev, pts, title, fix, rec) => { cats[cat] = Math.max(0, cats[cat]-pts); findings.push({sev,title,fix,rec}); };
+    const hasMail = records.MX.length > 0;
     if (!records.A.length && !records.AAAA.length)
-      add("critical", 30, "No A or AAAA record", "A ya AAAA record nahi mila",
-          "Add an A record pointing to your server IP.", "A record add karein jo server IP ki taraf ishara kare.");
+      add("dns","critical",40,"No A or AAAA record","Add an A record pointing to your server IP.", `${domain}. 3600 IN A <your-server-ip>`);
     if (!records.NS.length)
-      add("high", 12, "No NS records returned", "NS records nahi mile",
-          "Check nameserver delegation at your registrar.", "Registrar par nameserver delegation check karein.");
-    if (records.MX.length && !spf)
-      add("high", 14, "Email is set up but SPF is missing", "Email hai lekin SPF missing hai",
-          "Add a TXT record: v=spf1 include:_spf.google.com ~all (adjust for your provider).",
-          "TXT record add karein: v=spf1 include:_spf.google.com ~all (provider ke hisaab se badlein).");
-    if (records.MX.length && !dmarc)
-      add("high", 14, "DMARC record is missing", "DMARC record missing hai",
-          "Add _dmarc TXT: v=DMARC1; p=none; rua=mailto:you@example.com, then tighten it.",
-          "_dmarc TXT add karein: v=DMARC1; p=none; rua=mailto:you@example.com, phir sakht karein.");
-    if (policy && policy.toLowerCase() === "none")
-      add("medium", 6, "DMARC policy is p=none (monitor only)", "DMARC policy p=none hai (sirf monitoring)",
-          "Move to p=quarantine, then p=reject.", "p=quarantine, phir p=reject par jayein.");
-    score = Math.max(0, score);
-    const grade = score >= 90 ? "A" : score >= 75 ? "B" : score >= 60 ? "C" : score >= 40 ? "D" : "F";
-    logLine(`<span class="ok">[✓]</span> <span class="dim">[done]</span> score ${score}/100 · grade ${grade} · ${findings.length} fix item(s)`);
+      add("dns","high",20,"No NS records returned","Check nameserver delegation at your registrar.");
+    if (!records.CAA.length)
+      add("dns","low",8,"No CAA record: any CA may issue for this domain","Restrict issuance to your CA.", `${domain}. 3600 IN CAA 0 issue "letsencrypt.org"`);
+    if (!dnssec)
+      add("dns","low",8,"DNSSEC is not enabled","Enable signing at your DNS host, then publish the DS record at the registrar.");
+    dangling.forEach(d => add("dns","high",20,
+      `Dangling CNAME: ${d.host} -> ${d.target} does not resolve (takeover risk)`,
+      "Remove the record or reclaim the target service immediately."));
+    listed.forEach(ip => add("dns","high",20,`IP ${ip} is listed on Spamhaus ZEN`,
+      "Stop the spam source, then request delisting at spamhaus.org."));
+    if (hasMail && !spf)
+      add("email","high",20,"Email is set up but SPF is missing","Publish an SPF TXT record naming your provider.",
+          `${domain}. 3600 IN TXT "v=spf1 include:_spf.google.com -all"`);
+    if (spf && /\+all/.test(spf))
+      add("email","critical",25,"SPF ends in +all: anyone may send as this domain","Change +all to -all.");
+    else if (spf && /[~?]all/.test(spf))
+      add("email","medium",8,"SPF ends in soft/neutral fail","Once senders are confirmed, tighten to -all.");
+    if (hasMail && !dkim.length)
+      add("email","high",18,"No DKIM key found on common selectors","Enable DKIM in your mail provider and publish its selector record.",
+          `google._domainkey.${domain}. 3600 IN TXT "v=DKIM1; k=rsa; p=<public-key-from-provider>"`);
+    if (hasMail && !dmarc)
+      add("email","high",20,"DMARC record is missing","Publish a DMARC policy, monitor, then tighten to reject.",
+          `_dmarc.${domain}. 3600 IN TXT "v=DMARC1; p=none; rua=mailto:dmarc@${domain}"`);
+    else if (policy === "none")
+      add("email","medium",8,"DMARC policy is p=none (monitor only)","Move to p=quarantine, then p=reject.",
+          `_dmarc.${domain}. 3600 IN TXT "v=DMARC1; p=reject; rua=mailto:dmarc@${domain}"`);
+    if (hasMail && !mtasts)
+      add("email","low",6,"No MTA-STS policy","Publish the _mta-sts TXT and host the HTTPS policy file.",
+          `_mta-sts.${domain}. 3600 IN TXT "v=STSv1; id=20260101000000"`);
+    if (hasMail && !tlsrpt)
+      add("email","low",4,"No TLS-RPT record","Publish a TLS reporting address.",
+          `_smtp._tls.${domain}. 3600 IN TXT "v=TLSRPTv1; rua=mailto:tlsrpt@${domain}"`);
+    if (hasMail && !bimi)
+      add("email","low",3,"No BIMI record","After DMARC enforcement, publish a BIMI logo record.",
+          `default._bimi.${domain}. 3600 IN TXT "v=BIMI1; l=https://${domain}/logo.svg"`);
+    const score = Math.round((cats.dns*25 + cats.email*30) / 55);
+    const grade = score>=90?"A":score>=75?"B":score>=60?"C":score>=40?"D":"F";
     await sleep(220);
-
     $("report").classList.remove("hidden");
     $("reportTitle").textContent = domain;
-    $("reportSub").textContent = lang === "ur"
-      ? `DNS aur email security score. ${findings.length} fix item mile. Har deduction ki wajah neeche likhi hai, score hawa me nahi banaya.`
-      : `DNS and email security score. ${findings.length} fix item(s) found. Every deduction is explained below — the score is never a mystery number.`;
+    $("reportSub").textContent = `Browser score from DNS + Email categories. ${findings.length} fix item(s). TLS and Headers categories run in the free CLI, so this page never fakes them.`;
     $("grade").textContent = "grade " + grade;
-
-    /* animated ring + counting score */
-    const C = 377;
-    const ring = $("ringfg");
+    const C = 377, ring = $("ringfg");
     ring.style.strokeDashoffset = C;
     requestAnimationFrame(() => requestAnimationFrame(() => {
-      ring.style.strokeDashoffset = String(C - (C * score) / 100);
+      ring.style.strokeDashoffset = String(C - (C*score)/100);
     }));
-    const scoreEl = $("score");
-    const t0 = performance.now(), dur = 1100;
+    const scoreEl = $("score"), t0 = performance.now(), dur = 1100;
     (function tick(now){
-      const p = Math.min(1, (now - t0) / dur);
-      scoreEl.textContent = Math.round(score * (1 - Math.pow(1 - p, 3)));
+      const p = Math.min(1, (now-t0)/dur);
+      scoreEl.textContent = Math.round(score * (1 - Math.pow(1-p,3)));
       if (p < 1) requestAnimationFrame(tick);
     })(t0);
-
+    $("cats").innerHTML = [["DNS",cats.dns],["Email",cats.email],["TLS","CLI"],["Headers","CLI"]].map(([n,v]) =>
+      `<div class="tile"><h3>${n} category</h3><p>${v==="CLI"?"runs in the CLI":v+"/100"}</p>
+       <div class="catbar"><i style="width:${v==="CLI"?0:v}%"></i></div></div>`).join("");
     $("tiles").innerHTML = types.map(t =>
       `<div class="tile"><h3>${t} records</h3>${records[t].length
-        ? records[t].slice(0,4).map(v => `<p>${esc(v)}</p>`).join("")
-        : `<p class="none">— none —</p>`}</div>`).join("")
-      + `<div class="tile"><h3>SPF</h3><p class="${spf ? "ok" : "bad"}">${spf ? esc(spf) : "✗ missing"}</p></div>`
-      + `<div class="tile"><h3>DMARC</h3><p class="${dmarc ? "ok" : "bad"}">${dmarc ? esc(dmarc) : "✗ missing"}</p></div>`;
-
+        ? records[t].slice(0,4).map(v=>`<p>${esc(v)}</p>`).join("") : `<p class="none">— none —</p>`}</div>`).join("")
+      + `<div class="tile"><h3>SPF</h3><p class="${spf?"ok":"bad"}">${spf?esc(spf):"✗ missing"}</p></div>`
+      + `<div class="tile"><h3>DKIM</h3><p class="${dkim.length?"ok":"bad"}">${dkim.length?esc(dkim.join(", ")):"✗ no selector found"}</p></div>`
+      + `<div class="tile"><h3>DMARC</h3><p class="${dmarc?"ok":"bad"}">${dmarc?esc(dmarc):"✗ missing"}</p></div>`
+      + `<div class="tile"><h3>BIMI · MTA-STS · TLS-RPT</h3><p>${bimi?"✓":"✗"} BIMI · ${mtasts?"✓":"✗"} MTA-STS · ${tlsrpt?"✓":"✗"} TLS-RPT</p></div>`
+      + `<div class="tile"><h3>DNSSEC · CAA · Blacklist</h3><p>${dnssec?"✓ signed":"✗ not signed"} · CAA ${records.CAA.length} · ${listed.length?"LISTED":"clean"}</p></div>`
+      + `<div class="tile"><h3>Subdomains</h3>${subs.length?subs.slice(0,8).map(s=>`<p>${esc(s.host)} → ${esc(s.target)}</p>`).join(""):`<p class="none">— none of the common names —</p>`}</div>`
+      + `<div class="tile"><h3>Certificate Transparency</h3><p>${ct?`${ct.certs} certificates · ${ct.names} hostnames`:"unavailable right now"}</p></div>`;
     $("findings").innerHTML = findings.length ? findings.map(f =>
-      `<div class="finding ${f.sev}"><b>${esc(lang === "ur" ? f.ur : f.en)}</b>
-       <span>${esc(lang === "ur" ? f.fixUr : f.fixEn)}</span></div>`).join("")
-      : `<p class="allgood">[✓] ${lang === "ur"
-          ? "DNS aur email me koi masla nahi mila. Domain sehatmand hai."
-          : "No DNS or email issues found. Domain sehatmand hai."}</p>`;
-
+      `<div class="finding ${f.sev}"><b>${esc(f.title)}</b><span>${esc(f.fix)}</span>
+       ${f.rec?`<div class="fixrec">${esc(f.rec)}</div>`:""}</div>`).join("")
+      : `<p class="allgood">[✓] No DNS or email issues found. This domain is healthy.</p>`;
     const shareBtn = $("shareBtn");
     shareBtn.textContent = "[ copy share text ]";
     shareBtn.onclick = async () => {
-      const text = `${domain} scored ${score}/100 (Grade ${grade}) on NetDoctor by Muhammad Naseer. Check your domain: https://solohackerzorg.github.io/netdoctor/`;
+      const text = `${domain} scored ${score}/100 (Grade ${grade}) on NetDoctor v2 by Muhammad Naseer. DNS ${cats.dns}, Email ${cats.email}. Check your domain: https://solohackerzorg.github.io/netdoctor/`;
       try { await navigator.clipboard.writeText(text); shareBtn.textContent = "[ copied ✓ ]"; }
       catch(e) { shareBtn.textContent = text; }
     };
-    $("status").textContent = lang === "ur" ? "scan complete. report neeche hai ↓" : "scan complete. report below ↓";
-    $("report").scrollIntoView({behavior: "smooth", block: "start"});
+    $("status").textContent = "scan complete. report below ↓";
+    $("report").scrollIntoView({behavior:"smooth", block:"start"});
   } catch (err) {
     logLine(`<span class="bad">[✗]</span> <span class="dim">[error]</span> ${esc(err.message)}`);
-    $("status").textContent = (lang === "ur" ? "check fail hua: " : "check failed: ") + err.message;
+    $("status").textContent = "check failed: " + err.message;
   } finally {
-    $("go").disabled = false;
-    $("go").textContent = "RUN ▸";
+    $("go").disabled = false; $("go").textContent = "RUN ▸";
   }
 };
+
 </script>
 </body>
 </html>

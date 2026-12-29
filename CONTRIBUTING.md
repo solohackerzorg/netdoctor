@@ -6,7 +6,7 @@ Thanks for helping make domain health checks clearer.
 
 - Only check domains the user provides. No port scanning, no intrusive probing, no credential testing. Ever.
 - Every new check needs an offline test with mocked network responses.
-- Every finding needs a fix explanation in English and Roman Urdu.
+- Every finding needs a clear English fix, with a copy-paste record where one applies.
 - Zero runtime dependencies is a feature. Please keep it that way.
 - Short timeouts and one request at a time. Be kind to other people's servers.
 

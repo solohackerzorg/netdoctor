@@ -2,14 +2,14 @@
   <img src="docs/logo.svg" alt="NetDoctor logo — an N built from network nodes with a heartbeat pulse and doctor cross" width="560">
 </p>
 
-# NetDoctor: Domain Health Checker CLI for DNS, Email Security, TLS and Security Headers
+# NetDoctor v2: Domain Health Checker for DNS, Email Security, TLS and Headers
 
 [![Tests](https://github.com/solohackerzorg/netdoctor/actions/workflows/tests.yml/badge.svg)](https://github.com/solohackerzorg/netdoctor/actions/workflows/tests.yml)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Live demo](https://img.shields.io/badge/live-demo-2dd4bf)](https://solohackerzorg.github.io/netdoctor/)
 
-**Check whether a domain is actually healthy, in one command.** NetDoctor inspects DNS records, email security (SPF and DMARC), the TLS certificate, redirects and security headers, then gives a 0 to 100 score with a plain fix list in English and Roman Urdu.
+**Check whether a domain is actually healthy, in one command.** NetDoctor v2 inspects DNS, email security, TLS, redirects and security headers, then gives category scores for **DNS, Email, TLS and Headers**, a weighted total, and a fix list with **copy-paste DNS records and header snippets**.
 
 **Live demo:** https://solohackerzorg.github.io/netdoctor/
 
@@ -19,16 +19,18 @@ python -m netdoctor example.com
 
 ## Why NetDoctor exists
 
-A website can look fine in a browser while its email is spoofable, its certificate expires next week, and half its security headers are missing. The usual way to find out is five different websites and a lot of guessing. NetDoctor puts the checks that matter into one honest report, and explains every fix in language a school admin, freelancer or student can act on, not only a sysadmin.
+A website can look fine in a browser while its email is spoofable, its certificate expires next week, a forgotten subdomain points at a dead service, and half its security headers are missing. The usual way to find out is five different websites and a lot of guessing. NetDoctor puts the checks that matter into one honest report and explains every fix in plain English.
 
 ## What it checks
 
-- **DNS records** A, AAAA, MX, TXT, NS and CNAME, resolved over DNS-over-HTTPS so it works even where UDP DNS is blocked
-- **Email security** SPF record, DMARC record and DMARC policy strength (none, quarantine, reject)
-- **TLS certificate** protocol version, cipher, issuer, expiry date and days left, with early warnings
-- **HTTP behaviour** final status, redirect chain, HTTP to HTTPS redirect, first response time
-- **Security headers** HSTS, Content-Security-Policy, X-Frame-Options, X-Content-Type-Options, Referrer-Policy, Permissions-Policy
-- **Score and grade** 0 to 100 with A to F grade, every deduction explained with a fix in English and Roman Urdu
+- **DNS category** A, AAAA, MX, TXT, NS, CNAME and CAA records over DNS-over-HTTPS, DNSSEC (DS record and AD flag), common subdomain discovery, dangling CNAME detection (subdomain takeover risk), and a Spamhaus ZEN blacklist check on the domain's IPs
+- **Email category** SPF with strength and 10-lookup-limit analysis, DKIM discovery across common selectors (google, default, selector1/2, k1, mail and more), DMARC policy strength, BIMI, MTA-STS (TXT record plus the HTTPS policy file), and TLS-RPT
+- **TLS category** protocol version, cipher and weak-cipher detection, issuer, SAN coverage, certificate dates and days left with early warnings
+- **Headers category** HSTS strength, Content-Security-Policy including unsafe-inline/unsafe-eval, X-Frame-Options, X-Content-Type-Options, Referrer-Policy, Permissions-Policy, redirect chain, HTTP to HTTPS redirect, response time, and server/CDN/technology fingerprinting
+- **Certificate Transparency** certificate and hostname counts from public CT logs (crt.sh)
+- **Fix generator** findings carry the exact record or header to paste, for example the DMARC TXT, CAA record or HSTS header
+- **Email header analyzer** paste raw headers from a received email and get SPF/DKIM/DMARC results, From/Return-Path alignment and hop count
+- **Category scores** DNS, Email, TLS and Headers each score 0 to 100 and combine into a weighted total with an A to F grade
 
 Only the domain you provide is checked. No port scanning, no intrusive probing, short timeouts, one request at a time.
 
@@ -45,11 +47,11 @@ python -m netdoctor example.com
 Options:
 
 ```bash
-python -m netdoctor example.com --json        # machine-readable report
-python -m netdoctor example.com --lang ur     # Roman Urdu only
-python -m netdoctor example.com --lang en     # English only
-python -m netdoctor example.com --no-color    # plain output for logs
-python -m netdoctor                           # interactive prompt
+python -m netdoctor example.com --json              # machine-readable report
+python -m netdoctor example.com --fast              # skip subdomains, CT log, blacklist
+python -m netdoctor example.com --no-color          # plain output for logs
+python -m netdoctor --email-headers headers.txt     # analyze raw email headers
+python -m netdoctor                                 # interactive prompt
 ```
 
 Exit code is `0` when the score is 50 or above, `1` below that, `2` for usage errors, so it drops cleanly into CI or a cron health check.
@@ -73,39 +75,44 @@ python -m netdoctor example.com
 
 ## Web demo
 
-The [live demo](https://solohackerzorg.github.io/netdoctor/) runs DNS, SPF and DMARC checks in your browser with a shareable score card and an English / Roman Urdu toggle. Browsers cannot read TLS certificates or arbitrary response headers, so those checks live in the CLI. The demo says so on the page instead of faking results.
+The [live demo](https://solohackerzorg.github.io/netdoctor/) runs the DNS and Email categories in your browser: records, CAA, DNSSEC, SPF, DKIM selectors, DMARC, BIMI, MTA-STS, TLS-RPT, subdomain discovery, dangling CNAME, blacklist and CT log summary, with category bars and copy-paste fixes. Browsers cannot read TLS certificates or arbitrary response headers, so the TLS and Headers categories live in the CLI. The demo says so on the page instead of faking results.
 
 ## How scoring works
 
-Every domain starts at 100. Findings deduct points by severity: a missing address record or broken TLS costs 25, missing SPF or DMARC costs 10 each, missing HSTS or CSP costs 5 each, smaller header and redirect issues cost 3 to 6. The report lists every deduction with the fix, so the score is never a mystery number.
+Each category starts at 100 and loses points per finding by severity. The total is weighted: Email 30%, DNS 25%, TLS 25%, Headers 20%. A missing address record or broken TLS is critical; missing SPF, DKIM or DMARC is high; missing BIMI or TLS-RPT is low. The report lists every deduction with the fix, so the score is never a mystery number.
 
 ## NetDoctor vs the alternatives
 
 | | NetDoctor | Manual web tools | Full scanners |
 |---|---|---|---|
-| DNS + SPF + DMARC | Yes | Separate sites | Sometimes |
+| DNS + SPF + DKIM + DMARC | Yes | Separate sites | Sometimes |
+| CAA, DNSSEC, BIMI, MTA-STS | Yes | Rarely | Sometimes |
+| Dangling subdomain check | Yes | No | Sometimes |
+| Category scores + copy-paste fixes | Yes | No | No |
 | TLS expiry warning | Yes | Separate site | Yes |
-| Security headers | Yes | Separate site | Yes |
-| Roman Urdu fixes | Yes | No | No |
 | Runs offline-friendly, zero deps | Yes | No | Rarely |
 | Port scanning / intrusive | Never | Varies | Often |
 
 ## FAQ
 
 **Does NetDoctor scan ports or attack the site?**
-No. It resolves public DNS, opens one TLS connection, and fetches the homepage following redirects. That is the same traffic a browser makes.
+No. It resolves public DNS, opens one TLS connection, and fetches the homepage following redirects. That is the same traffic a browser makes. Subdomain discovery only queries common names in public DNS.
 
 **Why DNS-over-HTTPS?**
 It works on networks where plain UDP DNS is blocked or filtered, including many phone and campus networks.
 
 **The demo score differs from the CLI score. Why?**
-The browser demo can only check DNS and email security. The CLI adds TLS, redirects and headers, so its score is the complete one.
+The browser demo scores the DNS and Email categories. The CLI adds TLS and Headers, so its score is the complete one.
+
+**DKIM says no selector found, but my provider signs mail. Why?**
+NetDoctor probes common selector names. A custom selector will not be found; check your provider's DKIM settings for the exact selector and verify that record manually.
 
 **Can I check a domain I do not own?**
 The checks only read public information, but be respectful: check your own domains, client domains with permission, and public examples.
 
-**What does a low score mean first?**
-Fix critical items first: address record, TLS, then SPF and DMARC. Headers after that. The report is already ordered by what was found, with severity labels.
+## Roadmap
+
+Report export (PDF/JSON), bulk scan, public score badge, verified domain ownership, scan history and change detection, attack surface map, API, GitHub Action, scheduled scans and alerts. See [CHANGELOG.md](CHANGELOG.md) for what shipped in v2.
 
 ## Development
 
