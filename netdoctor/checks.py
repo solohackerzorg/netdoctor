@@ -16,7 +16,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-USER_AGENT = "NetDoctor/2.0 (+https://github.com/solohackerzorg/netdoctor)"
+USER_AGENT = "NetDoctor/2.0.1 (+https://github.com/solohackerzorg/netdoctor)"
 DOH_URL = "https://dns.google/resolve"
 RECORD_TYPES = ("A", "AAAA", "MX", "TXT", "NS", "CNAME", "CAA")
 DKIM_SELECTORS = ("google", "default", "selector1", "selector2", "k1", "mail",
@@ -50,7 +50,14 @@ def normalize_domain(raw: str) -> str:
     value = value.split("/")[0].split(":")[0].strip(".")
     if value.startswith("www."):
         value = value[4:]
-    if not re.fullmatch(r"[a-z0-9.-]+\.[a-z]{2,}", value or ""):
+    labels = value.split(".")
+    valid = (len(value) <= 253 and len(labels) >= 2
+             and all(1 <= len(label) <= 63
+                     and re.fullmatch(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?", label)
+                     for label in labels)
+             and (re.fullmatch(r"[a-z]{2,}", labels[-1])
+                  or re.fullmatch(r"xn--[a-z0-9-]+", labels[-1])))
+    if not valid:
         raise ValueError(f"Invalid domain: {raw!r}. Example: example.com")
     return value
 
@@ -67,8 +74,11 @@ def _answers(payload: dict) -> list[str]:
     out = []
     for ans in payload.get("Answer", []) or []:
         data = str(ans.get("data", "")).strip()
-        chunks = re.findall(r'"([^"]*)"', data)
-        data = "".join(chunks) if chunks else data.strip('"')
+        if data.startswith('"'):
+            # TXT records arrive as quoted character-strings; join the chunks.
+            # Other types (CAA: 0 issue "ca.example") keep their full form.
+            chunks = re.findall(r'"([^"]*)"', data)
+            data = "".join(chunks) if chunks else data.strip('"')
         if data:
             out.append(data)
     return out
@@ -92,11 +102,17 @@ def _first(txts, marker):
 def spf_analysis(spf: str | None) -> dict:
     if not spf:
         return {"present": False}
-    low = spf.lower()
-    lookups = len(re.findall(r"\b(include:|a\b|mx\b|ptr\b|exists:|redirect=)", low))
-    return {"present": True,
-            "all": ("-all" if "-all" in low else "~all" if "~all" in low
-                    else "?all" if "?all" in low else "+all" if "+all" in low else None),
+    terms = spf.lower().split()
+    lookups = 0
+    all_term = None
+    for term in terms[1:]:  # skip the v=spf1 version term
+        mechanism = term.lstrip("+-~?")
+        name = re.split(r"[:=/]", mechanism, maxsplit=1)[0]
+        if name in ("include", "a", "mx", "ptr", "exists", "redirect"):
+            lookups += 1
+        if mechanism == "all":
+            all_term = term if term[0] in "+-~?" else "+all"
+    return {"present": True, "all": all_term,
             "lookups": lookups, "over_lookup_limit": lookups > 10}
 
 
@@ -157,10 +173,11 @@ def dns_checks(domain: str, timeout: float = 8.0, query_fn=None, raw_fn=None,
                 for target in cname:
                     t = target.rstrip(".")
                     try:
-                        if not query(t, "A") and not query(t, "CNAME"):
+                        if (not query(t, "A") and not query(t, "AAAA")
+                                and not query(t, "CNAME")):
                             dangling.append({"host": host, "target": t})
                     except Exception:
-                        dangling.append({"host": host, "target": t})
+                        pass  # unknown is not proof of a dangling record
     return {"records": records, "errors": errors, "spf": spf, "spf_info": spf_analysis(spf),
             "dmarc": dmarc, "dmarc_policy": dmarc_policy, "dkim": dkim, "bimi": bimi,
             "mta_sts": mta_sts_txt, "tls_rpt": tls_rpt, "caa": records.get("CAA", []),
@@ -173,9 +190,14 @@ def mta_sts_policy(domain: str, timeout: float = 8.0, fetch_fn=None) -> dict:
     try:
         status, _h, body = fetch_fn(url) if fetch_fn else _fetch_once(url, timeout)
         text = body.decode("utf-8", "ignore") if isinstance(body, bytes) else str(body)
-        mode = re.search(r"mode:\s*(enforce|testing|none)", text, re.I)
-        return {"url": url, "status": status, "mode": mode.group(1).lower() if mode else None,
-                "ok": status == 200 and bool(mode)}
+        fields = {}
+        for line in text.splitlines():
+            if ":" in line:
+                k, v = line.split(":", 1)
+                fields.setdefault(k.strip().lower(), v.strip().lower())
+        mode = fields.get("mode") if fields.get("mode") in ("enforce", "testing", "none") else None
+        ok = status == 200 and fields.get("version") == "stsv1" and mode in ("enforce", "testing")
+        return {"url": url, "status": status, "mode": mode, "ok": ok}
     except Exception as exc:
         return {"url": url, "status": None, "mode": None, "ok": False, "error": str(exc)}
 
@@ -198,7 +220,7 @@ def ct_log(domain: str, timeout: float = 10.0, opener=None) -> dict:
 
 def blacklist_check(domain: str, ips: list[str], timeout: float = 8.0, query_fn=None) -> dict:
     query = query_fn or (lambda d, t: doh_query(d, t, timeout=timeout))
-    listed = []
+    listed, blocked, checked = [], [], []
     for ip in ips or []:
         try:
             addr = ipaddress.ip_address(ip)
@@ -206,15 +228,21 @@ def blacklist_check(domain: str, ips: list[str], timeout: float = 8.0, query_fn=
             continue
         if addr.version != 4:
             continue
+        checked.append(ip)
         rev = ".".join(reversed(ip.split(".")))
         try:
             ans = query(f"{rev}.zen.spamhaus.org", "A")
         except Exception:
-            ans = []
+            blocked.append(ip)
+            continue
         real = [a for a in ans if a.startswith("127.0.0.")]
         if real:
             listed.append({"ip": ip, "codes": real})
-    return {"checked": [i for i in (ips or []) if ":" not in i], "listed": listed}
+        elif any(a.startswith("127.255.255.") for a in ans):
+            # Spamhaus refused the query (e.g. via a public resolver):
+            # the result is unknown, never report it as clean.
+            blocked.append(ip)
+    return {"checked": checked, "listed": listed, "blocked": blocked}
 
 
 def tls_check(domain: str, timeout: float = 8.0, connector=None) -> dict:
@@ -317,6 +345,13 @@ def http_check(domain: str, timeout: float = 8.0, fetch_fn=None) -> dict:
             location = headers.get("Location") or headers.get("location")
             if status in (301, 302, 303, 307, 308) and location:
                 nxt = urllib.parse.urljoin(url, location)
+                if urllib.parse.urlparse(nxt).scheme.lower() not in ("http", "https"):
+                    # A checked domain must not make NetDoctor open local
+                    # files or other schemes via a crafted redirect.
+                    result["status"] = status
+                    result["final_url"] = url
+                    result["error"] = f"Refused redirect to non-HTTP URL: {nxt}"
+                    break
                 result["redirects"].append({"from": url, "to": nxt, "status": status})
                 url = nxt
                 continue
@@ -333,7 +368,8 @@ def http_check(domain: str, timeout: float = 8.0, fetch_fn=None) -> dict:
         status, headers, _ = fetch(f"http://{domain}/")
         location = headers.get("Location") or headers.get("location") or ""
         result["http_redirects_to_https"] = bool(
-            status in (301, 302, 303, 307, 308) and location.startswith("https://"))
+            status in (301, 302, 303, 307, 308)
+            and urllib.parse.urlparse(location).scheme.lower() == "https")
     except Exception:
         result["http_redirects_to_https"] = None
     return result
@@ -343,6 +379,8 @@ def analyze_email_headers(text: str) -> dict:
     unfolded = re.sub(r"\r?\n[ \t]+", " ", text or "")
     fields: dict[str, list[str]] = {}
     for line in unfolded.splitlines():
+        if not line.strip():
+            break  # header block ends; the body must not spoof results
         if ":" in line:
             k, v = line.split(":", 1)
             fields.setdefault(k.strip().lower(), []).append(v.strip())
@@ -421,9 +459,14 @@ def score_report(domain: str, dns: dict, tls: dict, http: dict,
         findings.append(_finding("spf-lookups", "email", "medium", 10,
             f"SPF uses about {spf_info['lookups']} DNS lookups; the limit is 10 and receivers may permerror",
             "Flatten or remove unused includes."))
-    if has_mail and not dns.get("dkim"):
+    valid_dkim = [d for d in dns.get("dkim", []) if not d.get("revoked")]
+    revoked_dkim = [d for d in dns.get("dkim", []) if d.get("revoked")]
+    if has_mail and not valid_dkim:
         findings.append(_finding("no-dkim", "email", "high", 18,
-            "No DKIM key found on common selectors (" + ", ".join(DKIM_SELECTORS[:6]) + ", ...)",
+            ("DKIM key is revoked (empty p=) on selector(s) "
+             + ", ".join(d["selector"] for d in revoked_dkim)
+             if revoked_dkim else
+             "No DKIM key found on common selectors (" + ", ".join(DKIM_SELECTORS[:6]) + ", ...)"),
             "Enable DKIM signing in your mail provider and publish the selector TXT record it gives you.",
             f'google._domainkey.{domain}. 3600 IN TXT "v=DKIM1; k=rsa; p=<public-key-from-provider>"'))
     if has_mail and not dns.get("dmarc"):
@@ -436,12 +479,24 @@ def score_report(domain: str, dns: dict, tls: dict, http: dict,
             "DMARC policy is p=none (monitor only)",
             "After checking reports, move to p=quarantine then p=reject.",
             f'_dmarc.{domain}. 3600 IN TXT "v=DMARC1; p=reject; rua=mailto:dmarc@{domain}"'))
+    if not has_mail and (not dns.get("spf") or not dns.get("dmarc")):
+        findings.append(_finding("no-mail-antispoof", "email", "low", 10,
+            "Domain has no MX record but lacks anti-spoofing records: "
+            "anyone can forge mail from it more easily",
+            "If this domain never sends mail, publish a null SPF and a DMARC "
+            "reject policy. If it does send, list the real senders instead.",
+            f'{domain}. 3600 IN TXT "v=spf1 -all"  +  '
+            f'_dmarc.{domain}. 3600 IN TXT "v=DMARC1; p=reject; rua=mailto:dmarc@{domain}"'))
     if has_mail and not dns.get("mta_sts"):
         findings.append(_finding("no-mta-sts", "email", "low", 6,
             "No MTA-STS policy: inbound mail may fall back to plaintext",
             "Publish the _mta-sts TXT record and host the policy file over HTTPS.",
             f'_mta-sts.{domain}. 3600 IN TXT "v=STSv1; id=20260101000000"  +  https://mta-sts.{domain}/.well-known/mta-sts.txt'))
     policy = extra.get("mta_sts_policy") or {}
+    if dns.get("mta_sts") and policy.get("ok") and policy.get("mode") == "testing":
+        findings.append(_finding("mta-sts-testing", "email", "low", 4,
+            "MTA-STS policy is in testing mode (not enforced)",
+            "After checking TLS-RPT reports, switch mode to enforce."))
     if dns.get("mta_sts") and policy and not policy.get("ok"):
         findings.append(_finding("mta-sts-policy", "email", "medium", 8,
             "MTA-STS TXT exists but the HTTPS policy file is missing or invalid",
@@ -498,14 +553,15 @@ def score_report(domain: str, dns: dict, tls: dict, http: dict,
         findings.append(_finding("redirect-chain", "headers", "low", 6,
             "Long redirect chain", "Reduce redirects to one hop where possible."))
     headers = http.get("headers", {})
-    for key, (label, why) in SECURITY_HEADERS.items():
+    headers_known = http.get("status") is not None
+    for key, (label, why) in SECURITY_HEADERS.items() if headers_known else []:
         if key not in headers:
             points = 14 if key in ("strict-transport-security", "content-security-policy") else 7
             findings.append(_finding(f"header-{key}", "headers",
                 "medium" if points == 14 else "low", points,
                 f"Missing {label} header. {why}",
                 "Add this response header on your server or CDN:", HEADER_SNIPPETS[key]))
-    hsts = headers.get("strict-transport-security", "")
+    hsts = headers.get("strict-transport-security", "") if headers_known else ""
     if hsts:
         m = re.search(r"max-age=(\d+)", hsts)
         if not m or int(m.group(1)) < 31536000:
@@ -516,7 +572,7 @@ def score_report(domain: str, dns: dict, tls: dict, http: dict,
             findings.append(_finding("hsts-no-sub", "headers", "low", 4,
                 "HSTS does not include subdomains",
                 "Add includeSubDomains once every subdomain serves HTTPS."))
-    csp = headers.get("content-security-policy", "")
+    csp = headers.get("content-security-policy", "") if headers_known else ""
     if csp and ("'unsafe-inline'" in csp or "'unsafe-eval'" in csp):
         findings.append(_finding("csp-unsafe", "headers", "medium", 10,
             "CSP allows unsafe-inline/unsafe-eval, weakening XSS protection",

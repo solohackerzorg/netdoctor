@@ -23,8 +23,8 @@ A website can look fine in a browser while its email is spoofable, its certifica
 
 ## What it checks
 
-- **DNS category** A, AAAA, MX, TXT, NS, CNAME and CAA records over DNS-over-HTTPS, DNSSEC (DS record and AD flag), common subdomain discovery, dangling CNAME detection (subdomain takeover risk), and a Spamhaus ZEN blacklist check on the domain's IPs
-- **Email category** SPF with strength and 10-lookup-limit analysis, DKIM discovery across common selectors (google, default, selector1/2, k1, mail and more), DMARC policy strength, BIMI, MTA-STS (TXT record plus the HTTPS policy file), and TLS-RPT
+- **DNS category** A, AAAA, MX, TXT, NS, CNAME and CAA records over DNS-over-HTTPS, DNSSEC (DS record and AD flag), common subdomain discovery, dangling CNAME detection (subdomain takeover risk), and a Spamhaus ZEN blacklist check on the domain's apex IPv4 addresses (a refused Spamhaus query is reported as unknown, never as clean)
+- **Email category** SPF with strength and 10-lookup-limit analysis, DKIM discovery across common selectors (google, default, selector1/2, k1, mail and more), DMARC policy strength, BIMI, MTA-STS (TXT record plus the HTTPS policy file, including testing/none mode), TLS-RPT, revoked DKIM keys, and anti-spoofing records for domains with no MX
 - **TLS category** protocol version, cipher and weak-cipher detection, issuer, SAN coverage, certificate dates and days left with early warnings
 - **Headers category** HSTS strength, Content-Security-Policy including unsafe-inline/unsafe-eval, X-Frame-Options, X-Content-Type-Options, Referrer-Policy, Permissions-Policy, redirect chain, HTTP to HTTPS redirect, response time, and server/CDN/technology fingerprinting
 - **Certificate Transparency** certificate and hostname counts from public CT logs (crt.sh)
@@ -75,7 +75,7 @@ python -m netdoctor example.com
 
 ## Web demo
 
-The [live demo](https://solohackerzorg.github.io/netdoctor/) runs the DNS and Email categories in your browser: records, CAA, DNSSEC, SPF, DKIM selectors, DMARC, BIMI, MTA-STS, TLS-RPT, subdomain discovery, dangling CNAME, blacklist and CT log summary, with category bars and copy-paste fixes. Browsers cannot read TLS certificates or arbitrary response headers, so the TLS and Headers categories live in the CLI. The demo says so on the page instead of faking results.
+The [live demo](https://solohackerzorg.github.io/netdoctor/) runs the DNS and Email categories in your browser: records, CAA, DNSSEC, SPF, DKIM selectors, DMARC, BIMI, MTA-STS TXT record, TLS-RPT, subdomain discovery, dangling CNAME, blacklist and CT log summary, with category bars and copy-paste fixes. Browsers cannot read TLS certificates or arbitrary response headers, so the TLS and Headers categories live in the CLI. The demo says so on the page instead of faking results.
 
 ## How scoring works
 
@@ -90,7 +90,7 @@ Each category starts at 100 and loses points per finding by severity. The total 
 | Dangling subdomain check | Yes | No | Sometimes |
 | Category scores + copy-paste fixes | Yes | No | No |
 | TLS expiry warning | Yes | Separate site | Yes |
-| Runs offline-friendly, zero deps | Yes | No | Rarely |
+| Zero dependencies, one command | Yes | No | Rarely |
 | Port scanning / intrusive | Never | Varies | Often |
 
 ## FAQ
@@ -112,7 +112,7 @@ The checks only read public information, but be respectful: check your own domai
 
 ## Roadmap
 
-Report export (PDF/JSON), bulk scan, public score badge, verified domain ownership, scan history and change detection, attack surface map, API, GitHub Action, scheduled scans and alerts. See [CHANGELOG.md](CHANGELOG.md) for what shipped in v2.
+PDF report export, bulk scan, public score badge, verified domain ownership, scan history and change detection, attack surface map, API, GitHub Action, scheduled scans and alerts. See [CHANGELOG.md](CHANGELOG.md) for what shipped in v2.
 
 ## Development
 

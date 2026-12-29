@@ -52,8 +52,12 @@ def render(report: dict, color: bool = True) -> str:
     def mark(ok):
         return paint("✓", "ok", color) if ok else paint("✗", "bad", color)
     out.append(f"  {mark(dns['spf'])} SPF {dns['spf'] or 'missing'}")
-    out.append(f"  {mark(dns['dkim'])} DKIM "
-               + (", ".join(d["selector"] for d in dns["dkim"]) if dns["dkim"] else "no selector found"))
+    valid_dkim = [d for d in dns["dkim"] if not d.get("revoked")]
+    revoked_dkim = [d for d in dns["dkim"] if d.get("revoked")]
+    dkim_text = ", ".join(d["selector"] for d in valid_dkim) or "no valid selector found"
+    if revoked_dkim:
+        dkim_text += " (revoked: " + ", ".join(d["selector"] for d in revoked_dkim) + ")"
+    out.append(f"  {mark(valid_dkim)} DKIM {dkim_text}")
     out.append(f"  {mark(dns['dmarc'])} DMARC {dns['dmarc_policy'] or ('found' if dns['dmarc'] else 'missing')}")
     out.append(f"  {mark(dns.get('mta_sts'))} MTA-STS · {mark(dns.get('tls_rpt'))} TLS-RPT"
                f" · {mark(dns.get('bimi'))} BIMI")
@@ -87,8 +91,13 @@ def render(report: dict, color: bool = True) -> str:
         out.append(f"  {ct['certificates']} certificates · {ct['name_count']} hostnames in public CT logs")
     bl = extra.get("blacklist") or {}
     if bl.get("checked"):
-        out.append(f"  Blacklist (Spamhaus ZEN): "
-                   + (paint("LISTED", "bad", color) if bl["listed"] else paint("clean", "ok", color)))
+        if bl["listed"]:
+            bl_text = paint("LISTED", "bad", color)
+        elif bl.get("blocked"):
+            bl_text = paint("unknown (Spamhaus refused the query)", "warn", color)
+        else:
+            bl_text = paint("clean", "ok", color)
+        out.append(f"  Blacklist (Spamhaus ZEN): {bl_text}")
     out.append("")
     out.append(paint(f"Score {score}/100 · Grade {grade}", kind, color))
     if not report["findings"]:
@@ -118,9 +127,19 @@ def main(argv=None) -> int:
     parser.add_argument("--timeout", type=float, default=8.0, help="per-check timeout seconds")
     parser.add_argument("--version", action="version", version=f"NetDoctor {__version__}")
     args = parser.parse_args(argv)
+    if args.timeout <= 0:
+        parser.error("--timeout must be a positive number of seconds")
     if args.email_headers:
-        text = sys.stdin.read() if args.email_headers == "-" else open(
-            args.email_headers, encoding="utf-8", errors="ignore").read()
+        if args.email_headers == "-":
+            text = sys.stdin.read()
+        else:
+            try:
+                with open(args.email_headers, encoding="utf-8", errors="ignore") as fh:
+                    text = fh.read()
+            except OSError as exc:
+                print(f"Cannot read {args.email_headers}: {exc.strerror or exc}",
+                      file=sys.stderr)
+                return 2
         result = analyze_email_headers(text)
         if args.json:
             print(json.dumps(result, indent=2))

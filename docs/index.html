@@ -9,7 +9,11 @@
 <meta property="og:title" content="NetDoctor — Is your domain actually healthy?">
 <meta property="og:description" content="DNS and email security health check with category scores and copy-paste fixes. By Muhammad Naseer.">
 <meta name="twitter:card" content="summary_large_image">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://solohackerzorg.github.io/netdoctor/">
 <meta property="og:image" content="https://solohackerzorg.github.io/netdoctor/social-preview.png">
+<meta name="twitter:image" content="https://solohackerzorg.github.io/netdoctor/social-preview.png">
+<link rel="canonical" href="https://solohackerzorg.github.io/netdoctor/">
 <style>
 :root{
   --bg:#030a08; --panel:#06140f; --panel2:#081c14; --line:#123527; --line2:#1d5c40;
@@ -36,6 +40,7 @@ body::after{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;
   background-size:44px 44px,44px 44px,100% 3px;
   mask-image:radial-gradient(120% 90% at 50% 0%,#000 55%,transparent 100%)}
 ::selection{background:var(--green);color:#02120a}
+a:focus-visible,button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
 .wrap{max-width:1120px;margin:0 auto;padding:22px 20px 64px}
 
 /* ---------- top bar ---------- */
@@ -89,7 +94,7 @@ h1 .u{box-shadow:inset 0 -.32em 0 rgba(0,229,255,.28)}
 .cmd .pfx{display:flex;align-items:center;padding:0 4px 0 14px;color:var(--green);font-size:15px;white-space:nowrap}
 .cmd input{flex:1;min-width:0;background:transparent;border:0;outline:none;color:var(--text);
   font-family:var(--mono);font-size:16px;padding:15px 8px;caret-color:var(--green)}
-.cmd input::placeholder{color:#3d5f4f}
+.cmd input::placeholder{color:#7ba58f}
 .cmd button{background:var(--green);border:0;color:#02120a;font-family:var(--mono);font-weight:800;
   font-size:14.5px;padding:0 20px;cursor:pointer;white-space:nowrap}
 .cmd button:hover{background:#4dffb8}
@@ -280,7 +285,7 @@ footer .sig{color:var(--muted)}
   <article>
     <h3>03 / go deeper</h3>
     <p>
-    The CLI adds TLS depth, security headers, fingerprinting, CT logs and an email header analyzer, in your terminal. Zero dependencies, Python only.</p>
+    The CLI adds TLS depth, security headers, fingerprinting and an email header analyzer, in your terminal. Zero dependencies, Python only.</p>
   </article>
 </section>
 
@@ -302,12 +307,16 @@ document.querySelectorAll(".try").forEach(b => b.onclick = () => {
 function cleanDomain(raw){
   let v = raw.trim().toLowerCase();
   try { if (v.includes("://")) v = new URL(v).hostname; } catch(e) {}
-  v = v.split("/")[0].split(":")[0].replace(/^www\./, "").replace(/\.$/, "");
-  return /^[a-z0-9.-]+\.[a-z]{2,}$/.test(v) ? v : null;
+  v = v.split("/")[0].split(":")[0].replace(/^www\./, "").replace(/\.+$/, "");
+  const labels = v.split(".");
+  const ok = v.length <= 253 && labels.length >= 2
+    && labels.every(l => l.length >= 1 && l.length <= 63 && /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(l))
+    && (/^[a-z]{2,}$/.test(labels[labels.length-1]) || /^xn--[a-z0-9-]+$/.test(labels[labels.length-1]));
+  return ok ? v : null;
 }
 async function doh(name, type){
   const r = await fetch(`https://dns.google/resolve?name=${encodeURIComponent(name)}&type=${type}`,
-    {headers: {"Accept": "application/dns-json"}});
+    {headers: {"Accept": "application/dns-json"}, signal: AbortSignal.timeout(8000)});
   if (!r.ok) throw new Error("DNS lookup failed");
   const j = await r.json();
   const answers = (j.Answer || []).map(a => {
@@ -349,16 +358,19 @@ $("form").onsubmit = async e => {
     const spf = records.TXT.find(t => /v=spf1/i.test(t)) || null;
     const dmarc = (await doh("_dmarc."+domain, "TXT")).answers.find(t => /v=dmarc1/i.test(t)) || null;
     const policy = dmarc ? ((dmarc.match(/\bp\s*=\s*(none|quarantine|reject)/i)||[])[1]||"").toLowerCase() : null;
-    const dkim = [];
+    const dkim = [], dkimRevoked = [];
     for (const sel of SELECTORS) {
       const txts = (await doh(`${sel}._domainkey.${domain}`, "TXT")).answers;
-      if (txts.some(t => /v=dkim1/i.test(t) || /\bp\s*=\s*[A-Za-z0-9+/=]{20,}/.test(t))) dkim.push(sel);
+      for (const t of txts) {
+        if (/\bp\s*=\s*[A-Za-z0-9+/=]{20,}/.test(t)) { dkim.push(sel); break; }
+        if (/v=dkim1/i.test(t) && /\bp\s*=\s*(;|$)/.test(t)) { dkimRevoked.push(sel); break; }
+      }
     }
     const bimi = (await doh("default._bimi."+domain, "TXT")).answers.find(t => /v=bimi1/i.test(t)) || null;
     const mtasts = (await doh("_mta-sts."+domain, "TXT")).answers.find(t => /v=stsv1/i.test(t)) || null;
     const tlsrpt = (await doh("_smtp._tls."+domain, "TXT")).answers.find(t => /v=tlsrptv1/i.test(t)) || null;
     mailLn.innerHTML = `<span class="${spf?"ok":"bad"}">[${spf?"✓":"✗"}]</span> <span class="dim">[mail]</span> SPF ${spf?"found":"missing"}`
-      + ` · DKIM ${dkim.length?esc(dkim.join(",")):"none"} · DMARC ${dmarc?"p="+esc(policy||"?"):"missing"}`
+      + ` · DKIM ${dkim.length?esc(dkim.join(",")):(dkimRevoked.length?"revoked ("+esc(dkimRevoked.join(","))+")":"none")} · DMARC ${dmarc?"p="+esc(policy||"?"):"missing"}`
       + ` · BIMI ${bimi?"✓":"✗"} · MTA-STS ${mtasts?"✓":"✗"} · TLS-RPT ${tlsrpt?"✓":"✗"}`;
     const subLn = logLine(`<span class="run"><span class="spin">◐</span></span> <span class="dim">[exposure]</span> common subdomains + dangling CNAME …`);
     const subs = [], dangling = [];
@@ -369,26 +381,28 @@ $("form").onsubmit = async e => {
         subs.push({host, target: (cn[0] || a[0] || "")});
         for (const target of cn) {
           const t = target.replace(/\.$/, "");
-          const ta = (await doh(t, "A")).answers, tc = (await doh(t, "CNAME")).answers;
-          if (!ta.length && !tc.length) dangling.push({host, target: t});
+          const ta = (await doh(t, "A")).answers, taaaa = (await doh(t, "AAAA")).answers,
+                tc = (await doh(t, "CNAME")).answers;
+          if (!ta.length && !taaaa.length && !tc.length) dangling.push({host, target: t});
         }
       }
     }
     subLn.innerHTML = `<span class="${dangling.length?"bad":"ok"}">[${dangling.length?"✗":"✓"}]</span> <span class="dim">[exposure]</span> ${subs.length} subdomain(s) found · ${dangling.length} dangling`;
-    let listed = [];
+    let listed = [], blBlocked = false;
     for (const ip of records.A.filter(x => /^\d+\.\d+\.\d+\.\d+$/.test(x))) {
       const rev = ip.split(".").reverse().join(".");
-      const ans = (await doh(`${rev}.zen.spamhaus.org`, "A")).answers.filter(x => x.startsWith("127.0.0."));
-      if (ans.length) listed.push(ip);
+      const ans = (await doh(`${rev}.zen.spamhaus.org`, "A")).answers;
+      if (ans.some(x => x.startsWith("127.0.0."))) listed.push(ip);
+      else if (ans.some(x => x.startsWith("127.255.255."))) blBlocked = true;
     }
     let ct = null;
     try {
-      const r = await fetch(`https://crt.sh/?q=%25.${encodeURIComponent(domain)}&output=json`);
+      const r = await fetch(`https://crt.sh/?q=%25.${encodeURIComponent(domain)}&output=json`, {signal: AbortSignal.timeout(10000)});
       if (r.ok) { const rows = await r.json();
         const names = new Set(rows.flatMap(x => String(x.name_value||"").split("\n").map(n=>n.trim().toLowerCase()).filter(Boolean)));
         ct = {certs: rows.length, names: names.size}; }
     } catch(e) {}
-    logLine(`<span class="ok">[✓]</span> <span class="dim">[done]</span> blacklist ${listed.length?"LISTED":"clean"}${ct?` · CT log ${ct.certs} certs / ${ct.names} hostnames`:" · CT log unavailable"}`);
+    logLine(`<span class="ok">[✓]</span> <span class="dim">[done]</span> blacklist ${listed.length?"LISTED":(blBlocked?"unknown (Spamhaus refused the query)":"clean")}${ct?` · CT log ${ct.certs} certs / ${ct.names} hostnames`:" · CT log unavailable"}`);
 
     const findings = [];
     const cats = {dns:100, email:100};
@@ -410,12 +424,13 @@ $("form").onsubmit = async e => {
     if (hasMail && !spf)
       add("email","high",20,"Email is set up but SPF is missing","Publish an SPF TXT record naming your provider.",
           `${domain}. 3600 IN TXT "v=spf1 include:_spf.google.com -all"`);
-    if (spf && /\+all/.test(spf))
+    const spfAll = spf ? (spf.toLowerCase().split(/\s+/).find(t => /^[+\-~?]?all$/.test(t)) || null) : null;
+    if (spfAll === "+all" || spfAll === "all")
       add("email","critical",25,"SPF ends in +all: anyone may send as this domain","Change +all to -all.");
-    else if (spf && /[~?]all/.test(spf))
+    else if (spfAll === "~all" || spfAll === "?all")
       add("email","medium",8,"SPF ends in soft/neutral fail","Once senders are confirmed, tighten to -all.");
     if (hasMail && !dkim.length)
-      add("email","high",18,"No DKIM key found on common selectors","Enable DKIM in your mail provider and publish its selector record.",
+      add("email","high",18,dkimRevoked.length?`DKIM key is revoked (empty p=) on selector(s) ${dkimRevoked.join(", ")}`:"No DKIM key found on common selectors","Enable DKIM in your mail provider and publish its selector record.",
           `google._domainkey.${domain}. 3600 IN TXT "v=DKIM1; k=rsa; p=<public-key-from-provider>"`);
     if (hasMail && !dmarc)
       add("email","high",20,"DMARC record is missing","Publish a DMARC policy, monitor, then tighten to reject.",
@@ -423,6 +438,10 @@ $("form").onsubmit = async e => {
     else if (policy === "none")
       add("email","medium",8,"DMARC policy is p=none (monitor only)","Move to p=quarantine, then p=reject.",
           `_dmarc.${domain}. 3600 IN TXT "v=DMARC1; p=reject; rua=mailto:dmarc@${domain}"`);
+    if (!hasMail && (!spf || !dmarc))
+      add("email","low",10,"Domain has no MX record but lacks anti-spoofing records",
+          "If this domain never sends mail, publish a null SPF and a DMARC reject policy. If it does send, list the real senders instead.",
+          `${domain}. 3600 IN TXT "v=spf1 -all"  +  _dmarc.${domain}. 3600 IN TXT "v=DMARC1; p=reject; rua=mailto:dmarc@${domain}"`);
     if (hasMail && !mtasts)
       add("email","low",6,"No MTA-STS policy","Publish the _mta-sts TXT and host the HTTPS policy file.",
           `_mta-sts.${domain}. 3600 IN TXT "v=STSv1; id=20260101000000"`);
@@ -457,10 +476,10 @@ $("form").onsubmit = async e => {
       `<div class="tile"><h3>${t} records</h3>${records[t].length
         ? records[t].slice(0,4).map(v=>`<p>${esc(v)}</p>`).join("") : `<p class="none">— none —</p>`}</div>`).join("")
       + `<div class="tile"><h3>SPF</h3><p class="${spf?"ok":"bad"}">${spf?esc(spf):"✗ missing"}</p></div>`
-      + `<div class="tile"><h3>DKIM</h3><p class="${dkim.length?"ok":"bad"}">${dkim.length?esc(dkim.join(", ")):"✗ no selector found"}</p></div>`
+      + `<div class="tile"><h3>DKIM</h3><p class="${dkim.length?"ok":"bad"}">${dkim.length?esc(dkim.join(", ")):(dkimRevoked.length?"✗ revoked: "+esc(dkimRevoked.join(", ")):"✗ no selector found")}</p></div>`
       + `<div class="tile"><h3>DMARC</h3><p class="${dmarc?"ok":"bad"}">${dmarc?esc(dmarc):"✗ missing"}</p></div>`
       + `<div class="tile"><h3>BIMI · MTA-STS · TLS-RPT</h3><p>${bimi?"✓":"✗"} BIMI · ${mtasts?"✓":"✗"} MTA-STS · ${tlsrpt?"✓":"✗"} TLS-RPT</p></div>`
-      + `<div class="tile"><h3>DNSSEC · CAA · Blacklist</h3><p>${dnssec?"✓ signed":"✗ not signed"} · CAA ${records.CAA.length} · ${listed.length?"LISTED":"clean"}</p></div>`
+      + `<div class="tile"><h3>DNSSEC · CAA · Blacklist</h3><p>${dnssec?"✓ signed":"✗ not signed"} · CAA ${records.CAA.length} · blacklist ${listed.length?"LISTED":(blBlocked?"unknown":"clean")}</p></div>`
       + `<div class="tile"><h3>Subdomains</h3>${subs.length?subs.slice(0,8).map(s=>`<p>${esc(s.host)} → ${esc(s.target)}</p>`).join(""):`<p class="none">— none of the common names —</p>`}</div>`
       + `<div class="tile"><h3>Certificate Transparency</h3><p>${ct?`${ct.certs} certificates · ${ct.names} hostnames`:"unavailable right now"}</p></div>`;
     $("findings").innerHTML = findings.length ? findings.map(f =>

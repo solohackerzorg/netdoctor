@@ -2,9 +2,9 @@ import datetime
 
 import pytest
 
-from netdoctor.checks import (analyze_email_headers, blacklist_check, ct_log, dns_checks,
-                              fingerprint, http_check, normalize_domain, score_report,
-                              spf_analysis, tls_check)
+from netdoctor.checks import (_answers, analyze_email_headers, blacklist_check, ct_log,
+                              dns_checks, fingerprint, http_check, mta_sts_policy,
+                              normalize_domain, score_report, spf_analysis, tls_check)
 from netdoctor.cli import main, render
 
 
@@ -110,8 +110,8 @@ def test_score_broken_domain_deducts_and_explains():
            "dkim": [], "caa": [], "dnssec": {"signed": False}, "dangling": []}
     tls = {"ok": False, "protocol": None, "cipher": None, "issuer": None,
            "subject": None, "expires": None, "days_left": None, "error": "refused"}
-    http = {"ok": False, "status": None, "final_url": None, "redirects": [],
-            "headers": {}, "response_ms": 10, "http_redirects_to_https": False, "error": "down"}
+    http = {"ok": False, "status": 503, "final_url": "https://broken.example/", "redirects": [],
+            "headers": {}, "response_ms": 10, "http_redirects_to_https": False, "error": None}
     report = score_report("broken.example", dns, tls, http)
     assert report["score"] < 50 and report["grade"] in ("D", "F")
     ids = {f["id"] for f in report["findings"]}
@@ -174,3 +174,122 @@ def test_ct_log_parses_rows():
         def __exit__(self, *a): return False
     ct = ct_log("example.com", opener=lambda req, timeout=0: Resp(json.dumps(rows).encode()))
     assert ct["ok"] and ct["name_count"] == 2
+
+
+def test_caa_answers_keep_flags_and_tag():
+    payload = {"Answer": [{"data": '0 issue "letsencrypt.org"'},
+                          {"data": '"v=spf1 include:_spf.google.com" " -all"'}]}
+    assert _answers(payload) == ['0 issue "letsencrypt.org"',
+                                 "v=spf1 include:_spf.google.com -all"]
+
+
+def test_spf_analysis_counts_each_mechanism_once():
+    info = spf_analysis("v=spf1 include:mx.example.com include:a.example.com -all")
+    assert info["lookups"] == 2 and info["all"] == "-all"
+    # "-all" inside an include domain must not hide the real +all term
+    assert spf_analysis("v=spf1 include:foo-all.example.com +all")["all"] == "+all"
+    assert spf_analysis("v=spf1 all")["all"] == "+all"
+    assert spf_analysis("v=spf1 +a -mx ~ptr ?exists:x.example redirect=y.example -all")["lookups"] == 5
+
+
+def test_normalize_domain_rejects_bad_labels():
+    for bad in ("a..com", "-example.com", "example-.com", "a" * 64 + ".com"):
+        with pytest.raises(ValueError):
+            normalize_domain(bad)
+    assert normalize_domain("example.xn--p1ai") == "example.xn--p1ai"
+
+
+def test_revoked_dkim_is_not_valid():
+    def q(d, t):
+        return {("example.com", "MX"): ["10 mail.example.com."],
+                ("example.com", "A"): ["1.2.3.4"], ("example.com", "NS"): ["ns1.example.com."],
+                ("google._domainkey.example.com", "TXT"): ["v=DKIM1; k=rsa; p="],
+                ("example.com", "TXT"): ["v=spf1 -all"],
+                ("_dmarc.example.com", "TXT"): ["v=DMARC1; p=reject"]}.get((d, t), [])
+    dns = dns_checks("example.com", query_fn=q, deep=False)
+    _dns, tls, http = healthy_inputs()
+    report = score_report("example.com", dns, tls, http)
+    finding = next(f for f in report["findings"] if f["id"] == "no-dkim")
+    assert "revoked" in finding["title"]
+    assert "revoked: google" in render(report, color=False)
+
+
+def test_dangling_aaaa_only_target_and_lookup_errors():
+    def q(d, t):
+        return {("dev.example.com", "CNAME"): ["v6.example.net."],
+                ("v6.example.net", "AAAA"): ["2606:2800::1"]}.get((d, t), [])
+    assert dns_checks("example.com", query_fn=q)["dangling"] == []
+
+    def q_err(d, t):
+        if (d, t) == ("dev.example.com", "CNAME"):
+            return ["target.example.net."]
+        if d == "target.example.net":
+            raise OSError("DoH timeout")
+        return []
+    assert dns_checks("example.com", query_fn=q_err)["dangling"] == []
+
+
+def test_blacklist_blocked_query_is_unknown_not_clean():
+    bl = blacklist_check("example.com", ["1.2.3.4", "not-an-ip"],
+                         query_fn=lambda d, t: ["127.255.255.254"])
+    assert bl["checked"] == ["1.2.3.4"] and bl["listed"] == []
+    assert bl["blocked"] == ["1.2.3.4"]
+
+
+def test_http_redirect_to_non_http_scheme_refused():
+    seen = []
+    def fetch(url):
+        seen.append(url)
+        if url == "https://example.com/":
+            return 302, {"Location": "file:///etc/passwd"}, b""
+        return 301, {"Location": "HTTPS://example.com/"}, b""
+    http = http_check("example.com", fetch_fn=fetch)
+    assert "file:///etc/passwd" not in seen
+    assert http["error"] and "non-HTTP" in http["error"]
+    assert http["http_redirects_to_https"] is True
+
+
+def test_email_header_body_cannot_spoof_results():
+    raw = ("From: a@example.com\nAuthentication-Results: mx; spf=pass\n\n"
+           "Authentication-Results: fake; dkim=fail; dmarc=fail\nFrom: evil@attacker.example\n")
+    r = analyze_email_headers(raw)
+    assert r["spf"] == "pass" and r["dkim"] is None and r["dmarc"] is None
+    assert r["from_domain"] == "example.com"
+
+
+def test_mta_sts_policy_requires_version_and_enforced_mode():
+    none = mta_sts_policy("example.com", fetch_fn=lambda u: (200, {}, "version: STSv1\nmode: none\n"))
+    assert none["mode"] == "none" and not none["ok"]
+    garbage = mta_sts_policy("example.com", fetch_fn=lambda u: (200, {}, "hello mode: enforce"))
+    assert not garbage["ok"]
+    good = mta_sts_policy("example.com", fetch_fn=lambda u: (
+        200, {}, "version: STSv1\nmode: enforce\nmx: mail.example.com\nmax_age: 86400"))
+    assert good["ok"] and good["mode"] == "enforce"
+
+
+def test_no_mail_domain_gets_antispoof_finding():
+    def q(d, t):
+        return {("example.com", "A"): ["1.2.3.4"],
+                ("example.com", "NS"): ["ns1.example.com."]}.get((d, t), [])
+    dns = dns_checks("example.com", query_fn=q, deep=False)
+    _dns, tls, http = healthy_inputs()
+    report = score_report("example.com", dns, tls, http)
+    assert "no-mail-antispoof" in {f["id"] for f in report["findings"]}
+    assert report["categories"]["email"]["score"] < 100
+
+
+def test_headers_not_claimed_missing_without_response():
+    dns, tls, http = healthy_inputs()
+    http = dict(http, ok=False, status=None, headers={}, http_redirects_to_https=None)
+    report = score_report("example.com", dns, tls, http)
+    ids = {f["id"] for f in report["findings"]}
+    assert "http-fail" in ids
+    assert not any(i.startswith("header-") for i in ids)
+
+
+def test_cli_email_headers_missing_file_and_bad_timeout(capsys):
+    assert main(["--email-headers", "/nonexistent-headers.txt"]) == 2
+    assert "Cannot read" in capsys.readouterr().err
+    with pytest.raises(SystemExit) as exc:
+        main(["example.com", "--timeout", "0"])
+    assert exc.value.code == 2
