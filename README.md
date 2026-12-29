@@ -1,15 +1,15 @@
 <p align="center">
-  <img src="docs/logo.svg" alt="NetDoctor logo — an N built from network nodes with a heartbeat pulse and doctor cross" width="560">
+  <img src="docs/logo.svg" alt="NetDoctor logo, an N built from network nodes with a heartbeat pulse and doctor cross" width="560">
 </p>
 
-# NetDoctor v2: Domain Health Checker for DNS, Email Security, TLS and Headers
+# NetDoctor v2: Open Source Domain Health Checker for DNS, Email Security, TLS and Headers
 
 [![Tests](https://github.com/solohackerzorg/netdoctor/actions/workflows/tests.yml/badge.svg)](https://github.com/solohackerzorg/netdoctor/actions/workflows/tests.yml)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Live demo](https://img.shields.io/badge/live-demo-2dd4bf)](https://solohackerzorg.github.io/netdoctor/)
 
-**Check whether a domain is actually healthy, in one command.** NetDoctor v2 inspects DNS, email security, TLS, redirects and security headers, then gives category scores for **DNS, Email, TLS and Headers**, a weighted total, and a fix list with **copy-paste DNS records and header snippets**.
+**Check whether a domain is actually healthy, in one command.** NetDoctor v2 is a free, open source domain health checker for domain owners, developers and security teams. It inspects DNS, email security, TLS, redirects and security headers, then gives category scores for **DNS, Email, TLS and Headers**, a weighted total, and a fix list with **copy-paste DNS records and header snippets**.
 
 **Live demo:** https://solohackerzorg.github.io/netdoctor/
 
@@ -121,6 +121,14 @@ python -m pytest -q
 ```
 
 Tests are offline with mocked DNS, HTTP and TLS, so they run anywhere in seconds.
+
+## Related open source tools
+
+More free, open source tools by [Muhammad Naseer](https://github.com/solohackerzorg):
+
+- [LeakLynx secrets scanner](https://github.com/solohackerzorg/leaklynx): open source scanner for finding leaked secrets.
+- [OrphanDNS subdomain takeover checker](https://github.com/solohackerzorg/orphandns): open source checker for dangling DNS records that can lead to subdomain takeover.
+- [PR Tracker GitHub pull request tracker](https://github.com/solohackerzorg/pr-tracker): sorts your open GitHub pull requests by what needs action first, so changes requested, failing checks and stale PRs never slip.
 
 ## Author
 
