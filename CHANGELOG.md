@@ -1,5 +1,36 @@
 # Changelog
 
+## 3.0.0 - 2026-12-30
+
+Phase 3 product features, still zero dependencies:
+
+- PDF report export: `netdoctor example.com --pdf report.pdf`, with
+  white-label `--brand` and `--brand-color` for client reports. The PDF
+  writer is hand-rolled standard library, paginated, with category scores,
+  findings with copy-paste fixes, attack surface summary and ownership
+  status.
+- Bulk scan: several domains at once or `--bulk domains.txt` (one per line,
+  comments and CSV first-column supported), `--workers 1-8`, summary table,
+  `--csv results.csv`, one PDF per domain with `--pdf reports/`, and
+  `--fail-under SCORE` for CI. One bad domain becomes an error row, never a
+  crashed batch.
+- Score badge: `--badge netdoctor-badge.svg` writes a shields-style SVG
+  (score, grade, verified marker) and prints the Markdown to embed it.
+- Verified domain ownership: `--verify-token` prints the
+  `_netdoctor-verify.<domain>` TXT record to publish, `--verify-check`
+  confirms it, and every normal scan reports verified / not verified
+  automatically (`--no-verify` skips the extra lookup). A failed lookup is
+  reported as unknown, never as proof either way.
+- Scan history and change detection: `--save-history` appends a JSON Lines
+  snapshot (default `~/.netdoctor/history.jsonl`) and diffs score, grade,
+  category scores and new/resolved findings against the previous scan;
+  `--show-history` lists past scans, `--history-file` relocates the store.
+- Attack surface map: `--map` prints a terminal tree and `--map-file`
+  writes a standalone SVG of addresses, nameservers, mail exchangers,
+  subdomains, CNAME targets, CT-log hostnames, certificate issuer and
+  CDN/server, with dangling takeover candidates flagged high risk. The map
+  is also included in `--json` output as `attack_surface`.
+
 ## 2.1.0 - 2026-12-30
 
 - TLS: when certificate verification fails (expired, self-signed, wrong

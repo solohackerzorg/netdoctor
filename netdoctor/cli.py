@@ -1,13 +1,20 @@
-"""NetDoctor CLI v2. English only."""
+"""NetDoctor CLI v3. English only."""
 from __future__ import annotations
 
 import argparse
 import json
 import math
+import os
 import sys
 
 from . import __version__
 from .checks import SECURITY_HEADERS, analyze_email_headers, diagnose, normalize_domain
+from .phase3 import (attach_ownership, attack_map_svg, attack_surface,
+                     badge_markdown, badge_svg, bulk_csv, bulk_scan,
+                     check_ownership, default_history_path, load_history,
+                     parse_domain_list, pdf_report, render_attack_map_text,
+                     render_bulk, render_diff, save_history,
+                     verification_record)
 from .style import banner, box, paint, use_color
 
 CAT_LABELS = {"dns": "DNS", "email": "Email", "tls": "TLS", "headers": "Headers"}
@@ -26,6 +33,10 @@ def render(report: dict, color: bool = True) -> str:
     lines = [f"Domain : {report['domain']}",
              f"Score  : {score}/100   Grade: {grade}",
              f"Findings: {len(report['findings'])} fix item(s)"]
+    ownership = report.get("ownership") or {}
+    if ownership:
+        lines.append("Ownership: " + ("verified (DNS TXT)" if ownership.get("verified")
+                                      else "not verified"))
     for cat, label in CAT_LABELS.items():
         c = report["categories"][cat]
         lines.append(f"{label:<8} {c['score']:>3}/100")
@@ -131,6 +142,20 @@ def render(report: dict, color: bool = True) -> str:
     return "\n".join(out)
 
 
+def _write_file(path: str, data, binary: bool = False) -> bool:
+    try:
+        parent = os.path.dirname(os.path.abspath(path))
+        os.makedirs(parent, exist_ok=True)
+        mode = "wb" if binary else "w"
+        kwargs = {} if binary else {"encoding": "utf-8"}
+        with open(path, mode, **kwargs) as fh:
+            fh.write(data)
+        return True
+    except OSError as exc:
+        print(f"Cannot write {path}: {exc.strerror or exc}", file=sys.stderr)
+        return False
+
+
 def main(argv=None) -> int:
     # Legacy Windows consoles (cp1252) cannot encode the banner/box glyphs;
     # degrade to replacement characters instead of crashing.
@@ -140,8 +165,12 @@ def main(argv=None) -> int:
         except Exception:
             pass
     parser = argparse.ArgumentParser(prog="netdoctor",
-        description="Domain health doctor v2: DNS, email security, TLS, HTTP and security headers.")
-    parser.add_argument("domain", nargs="?", help="domain to check, e.g. example.com")
+        description="Domain health doctor v3: DNS, email security, TLS, HTTP, "
+                    "security headers, PDF reports, bulk scans, badges, "
+                    "verified ownership, history and attack surface maps.")
+    parser.add_argument("domain", nargs="*",
+                        help="domain(s) to check, e.g. example.com "
+                             "(several domains run a bulk scan)")
     parser.add_argument("--json", action="store_true", help="print JSON report")
     parser.add_argument("--no-color", action="store_true", help="disable colours")
     parser.add_argument("--fast", action="store_true",
@@ -150,9 +179,51 @@ def main(argv=None) -> int:
                         help="analyze raw email headers from FILE ('-' for stdin) and exit")
     parser.add_argument("--timeout", type=float, default=8.0, help="per-check timeout seconds")
     parser.add_argument("--version", action="version", version=f"NetDoctor {__version__}")
+    phase3 = parser.add_argument_group("Phase 3")
+    phase3.add_argument("--bulk", metavar="FILE",
+                        help="bulk scan domains from FILE, one per line "
+                             "('#' comments allowed, '-' for stdin)")
+    phase3.add_argument("--workers", type=int, default=4,
+                        help="bulk scan parallelism, 1-8 (default 4)")
+    phase3.add_argument("--csv", metavar="FILE", help="write bulk results as CSV")
+    phase3.add_argument("--pdf", metavar="FILE",
+                        help="write a PDF report (single domain; in bulk mode "
+                             "FILE is a directory, one PDF per domain)")
+    phase3.add_argument("--brand", default="NetDoctor",
+                        help="white-label brand name for the PDF report")
+    phase3.add_argument("--brand-color", default="#0f766e",
+                        help="white-label brand colour for the PDF, e.g. #0f766e")
+    phase3.add_argument("--badge", metavar="FILE",
+                        help="write a score badge SVG and print Markdown to embed it")
+    phase3.add_argument("--map", action="store_true",
+                        help="print the attack surface map as a tree")
+    phase3.add_argument("--map-file", metavar="FILE",
+                        help="write the attack surface map as a standalone SVG")
+    phase3.add_argument("--verify-token", action="store_true",
+                        help="print the DNS TXT record that proves domain "
+                             "ownership, then exit (no scan)")
+    phase3.add_argument("--verify-check", nargs="?", const="", metavar="TOKEN",
+                        help="check the ownership TXT record (optionally for "
+                             "an exact TOKEN), then exit (no scan)")
+    phase3.add_argument("--no-verify", action="store_true",
+                        help="skip the ownership TXT check during a scan")
+    phase3.add_argument("--save-history", action="store_true",
+                        help="append this scan to history and show changes "
+                             "since the previous scan of the domain")
+    phase3.add_argument("--history-file", metavar="FILE",
+                        help=f"history file (default {default_history_path()})")
+    phase3.add_argument("--show-history", action="store_true",
+                        help="print recorded scan history and exit")
+    phase3.add_argument("--fail-under", type=int, default=50, metavar="SCORE",
+                        help="exit 1 if any scanned domain scores below SCORE "
+                             "(default 50)")
     args = parser.parse_args(argv)
     if not math.isfinite(args.timeout) or args.timeout <= 0 or args.timeout > 300:
         parser.error("--timeout must be a positive number of seconds (max 300)")
+    if not 1 <= args.workers <= 8:
+        parser.error("--workers must be between 1 and 8")
+    if not 0 <= args.fail_under <= 100:
+        parser.error("--fail-under must be between 0 and 100")
     if args.email_headers:
         if args.email_headers == "-":
             text = sys.stdin.read()
@@ -172,27 +243,173 @@ def main(argv=None) -> int:
             for k, v in result.items():
                 print(f"  {k:<20} {v}")
         return 0
-    domain = args.domain
-    if not domain:
+    if args.show_history:
+        rows = load_history(args.history_file or default_history_path())
+        wanted = {d.lower() for d in args.domain}
+        if wanted:
+            rows = [r for r in rows if r["domain"] in wanted]
+        if args.json:
+            print(json.dumps(rows, indent=2))
+        elif not rows:
+            print("No scan history recorded yet. Run a scan with --save-history.")
+        else:
+            for r in rows:
+                print(f"{r.get('ts', '?')}  {r['domain']:<34} "
+                      f"{r.get('score', '?')}/100 {r.get('grade', '')}"
+                      + ("  verified" if r.get("verified") else ""))
+        return 0
+
+    domains = list(args.domain)
+    if args.bulk:
+        if args.bulk == "-":
+            text = sys.stdin.read()
+        else:
+            try:
+                with open(args.bulk, encoding="utf-8", errors="ignore") as fh:
+                    text = fh.read()
+            except OSError as exc:
+                print(f"Cannot read {args.bulk}: {exc.strerror or exc}",
+                      file=sys.stderr)
+                return 2
+        domains.extend(parse_domain_list(text))
+    if not domains:
         if not sys.stdin.isatty():
             parser.error("domain is required, e.g. netdoctor example.com")
         print(banner(use_color(not args.no_color)))
         try:
-            domain = input("Domain to check (e.g. example.com): ").strip()
+            domains = [input("Domain to check (e.g. example.com): ").strip()]
         except (EOFError, KeyboardInterrupt):
             print("\nCancelled.")
             return 2
-    try:
-        domain = normalize_domain(domain)
-    except ValueError as exc:
-        print(str(exc), file=sys.stderr)
-        return 2
-    report = diagnose(domain, timeout=args.timeout, deep=not args.fast)
+
+    if args.verify_token or args.verify_check is not None:
+        if len(domains) != 1:
+            parser.error("ownership commands take exactly one domain")
+        try:
+            if args.verify_token:
+                record = verification_record(domains[0])
+                if args.json:
+                    print(json.dumps(record, indent=2))
+                else:
+                    print("Publish this DNS record to prove you control "
+                          f"{record['domain']}:\n")
+                    print(f"  {record['record']}\n")
+                    print("Then check it with:\n")
+                    print(f"  netdoctor {record['domain']} --verify-check "
+                          f"{record['token']}")
+                return 0
+            result = check_ownership(domains[0],
+                                     token=args.verify_check or None,
+                                     timeout=args.timeout)
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        if args.json:
+            print(json.dumps(result, indent=2))
+        elif result["verified"]:
+            print(f"{result['domain']}: ownership VERIFIED (DNS TXT record found).")
+        elif result.get("unknown"):
+            print(f"{result['domain']}: ownership unknown, the DNS lookup "
+                  f"failed ({result.get('error')}). Try again.")
+        else:
+            print(f"{result['domain']}: not verified. No matching TXT record "
+                  f"at {result['name']}. Run with --verify-token for the "
+                  "record to publish, and allow time for DNS propagation.")
+        return 0 if result["verified"] else 1
+
+    def scan(domain: str) -> dict:
+        report = diagnose(domain, timeout=args.timeout, deep=not args.fast)
+        if not args.no_verify:
+            attach_ownership(report, timeout=args.timeout)
+        report["attack_surface"] = attack_surface(report)
+        return report
+
+    if len(domains) == 1 and not args.bulk:
+        try:
+            domain = normalize_domain(domains[0])
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        report = scan(domain)
+        diff = None
+        if args.save_history:
+            diff = save_history(report, args.history_file)["diff"]
+        wrote = True
+        if args.pdf:
+            wrote = _write_file(args.pdf, pdf_report(
+                report, brand=args.brand, brand_color=args.brand_color),
+                binary=True) and wrote
+        if args.badge:
+            wrote = _write_file(args.badge, badge_svg(report)) and wrote
+        if args.map_file:
+            wrote = _write_file(args.map_file,
+                                attack_map_svg(report["attack_surface"])) and wrote
+        if args.json:
+            payload = dict(report)
+            if args.save_history:
+                payload["history_diff"] = diff
+            print(json.dumps(payload, indent=2))
+        else:
+            print(render(report, color=use_color(not args.no_color)))
+            if args.map:
+                print()
+                print(render_attack_map_text(report["attack_surface"]))
+            if args.save_history:
+                print()
+                print(render_diff(diff))
+            if args.pdf and wrote:
+                print(f"\nPDF report written to {args.pdf}")
+            if args.badge and wrote:
+                print(f"Badge written to {args.badge}")
+                print("Embed it: " + badge_markdown(domain, args.badge))
+            if args.map_file and wrote:
+                print(f"Attack surface map written to {args.map_file}")
+        if not wrote:
+            return 2
+        return 0 if report["score"] >= args.fail_under else 1
+
+    # Bulk mode: several domains, or an explicit --bulk list.
+    reports = bulk_scan(domains, scan, workers=args.workers)
+    diffs = {}
+    if args.save_history:
+        for report in reports:
+            if not report.get("error"):
+                diffs[report["domain"]] = save_history(
+                    report, args.history_file)["diff"]
+    wrote = True
+    if args.csv:
+        wrote = _write_file(args.csv, bulk_csv(reports)) and wrote
+    if args.pdf:
+        for report in reports:
+            if report.get("error"):
+                continue
+            path = os.path.join(args.pdf, f"{report['domain']}.pdf")
+            wrote = _write_file(path, pdf_report(
+                report, brand=args.brand, brand_color=args.brand_color),
+                binary=True) and wrote
     if args.json:
-        print(json.dumps(report, indent=2))
+        payload = []
+        for report in reports:
+            item = dict(report)
+            if report["domain"] in diffs:
+                item["history_diff"] = diffs[report["domain"]]
+            payload.append(item)
+        print(json.dumps(payload, indent=2))
     else:
-        print(render(report, color=use_color(not args.no_color)))
-    return 0 if report["score"] >= 50 else 1
+        print(banner(use_color(not args.no_color)))
+        print(render_bulk(reports))
+        for domain, diff in diffs.items():
+            print(f"\n{domain}: " + render_diff(diff))
+        if args.csv and wrote:
+            print(f"\nCSV written to {args.csv}")
+        if args.pdf and wrote:
+            print(f"PDF reports written to {args.pdf}/")
+    if not wrote:
+        return 2
+    ok = [r for r in reports if not r.get("error")]
+    if not ok or len(ok) < len(reports):
+        return 1
+    return 0 if all(r["score"] >= args.fail_under for r in ok) else 1
 
 
 if __name__ == "__main__":

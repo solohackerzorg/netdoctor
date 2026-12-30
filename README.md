@@ -2,14 +2,14 @@
   <img src="docs/logo.svg" alt="NetDoctor logo, an N built from network nodes with a heartbeat pulse and doctor cross" width="560">
 </p>
 
-# NetDoctor v2: Open Source Domain Health Checker for DNS, Email Security, TLS and Headers
+# NetDoctor v3: Open Source Domain Health Checker for DNS, Email Security, TLS and Headers
 
 [![Tests](https://github.com/solohackerzorg/netdoctor/actions/workflows/tests.yml/badge.svg)](https://github.com/solohackerzorg/netdoctor/actions/workflows/tests.yml)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Live demo](https://img.shields.io/badge/live-demo-2dd4bf)](https://solohackerzorg.github.io/netdoctor/)
 
-**Check whether a domain is actually healthy, in one command.** NetDoctor v2 is a free, open source domain health checker for domain owners, developers and security teams. It inspects DNS, email security, TLS, redirects and security headers, then gives category scores for **DNS, Email, TLS and Headers**, a weighted total, and a fix list with **copy-paste DNS records and header snippets**.
+**Check whether a domain is actually healthy, in one command.** NetDoctor v3 is a free, open source domain health checker for domain owners, developers and security teams. It inspects DNS, email security, TLS, redirects and security headers, then gives category scores for **DNS, Email, TLS and Headers**, a weighted total, and a fix list with **copy-paste DNS records and header snippets**.
 
 **Live demo:** https://solohackerzorg.github.io/netdoctor/
 
@@ -31,6 +31,7 @@ A website can look fine in a browser while its email is spoofable, its certifica
 - **Fix generator** findings carry the exact record or header to paste, for example the DMARC TXT, CAA record or HSTS header
 - **Email header analyzer** paste raw headers from a received email and get SPF/DKIM/DMARC results, From/Return-Path alignment and hop count
 - **Category scores** DNS, Email, TLS and Headers each score 0 to 100 and combine into a weighted total with an A to F grade
+- **Phase 3 product features** white-label PDF report export, bulk scan of many domains with a summary table and CSV, a score badge SVG you can embed in your own README or site, verified domain ownership through a DNS TXT challenge, scan history with change detection between runs, and an attack surface map (terminal tree plus standalone SVG) of addresses, nameservers, mail exchangers, subdomains, CNAME targets, CT-log hostnames, certificate issuer and CDN/server
 
 Only the domain you provide is checked. No port scanning, no intrusive probing, short timeouts, one request at a time.
 
@@ -53,6 +54,41 @@ python -m netdoctor example.com --no-color          # plain output for logs
 python -m netdoctor --email-headers headers.txt     # analyze raw email headers
 python -m netdoctor                                 # interactive prompt
 ```
+
+### Phase 3: PDF, bulk, badge, verified ownership, history, attack map
+
+```bash
+# White-label PDF report for a client
+python -m netdoctor example.com --pdf report.pdf --brand "Your Agency" --brand-color "#123abc"
+
+# Bulk scan: several domains, or a list file (one per line, # comments allowed)
+python -m netdoctor example.com other.org third.net --csv results.csv
+python -m netdoctor --bulk domains.txt --csv results.csv --pdf reports/ --workers 4
+
+# Score badge SVG plus the Markdown to embed it
+python -m netdoctor example.com --badge netdoctor-badge.svg
+
+# Attack surface map in the terminal, and as a standalone SVG
+python -m netdoctor example.com --map --map-file attack-map.svg
+
+# Verified domain ownership: publish the TXT record, then check it.
+# Every normal scan also reports verified / not verified automatically.
+python -m netdoctor example.com --verify-token
+python -m netdoctor example.com --verify-check <token>
+
+# Scan history with change detection (score, categories, new/resolved findings)
+python -m netdoctor example.com --save-history
+python -m netdoctor --show-history
+python -m netdoctor example.com --save-history --history-file ./history.jsonl
+```
+
+Bulk mode never lets one bad domain kill the batch: invalid or failing
+domains come back as error rows in the table and CSV, and the exit code is
+`1` if any domain errors or scores below `--fail-under` (default 50), which
+makes it safe for CI and cron monitoring. History is append-only JSON Lines
+at `~/.netdoctor/history.jsonl` by default, so it is easy to read, diff and
+back up. The PDF writer, badge and map are generated with the standard
+library only, so NetDoctor stays zero-dependency.
 
 Exit code is `0` when the score is 50 or above, `1` below that, `2` for usage errors, so it drops cleanly into CI or a cron health check.
 
@@ -112,7 +148,10 @@ The checks only read public information, but be respectful: check your own domai
 
 ## Roadmap
 
-PDF report export, bulk scan, public score badge, verified domain ownership, scan history and change detection, attack surface map, API, GitHub Action, scheduled scans and alerts. See [CHANGELOG.md](CHANGELOG.md) for what shipped in v2.
+Shipped in v3 (Phase 3): PDF report export, bulk scan, score badge, verified
+domain ownership, scan history with change detection, and the attack surface
+map. Next: API, GitHub Action, scheduled scans and alerts, team workspace.
+See [CHANGELOG.md](CHANGELOG.md) for what shipped in each version.
 
 ## Development
 

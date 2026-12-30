@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>NetDoctor v2 — Domain Health Checker | DNS, Email, TLS, Headers</title>
+<title>NetDoctor v3 — Domain Health Checker | DNS, Email, TLS, Headers</title>
 <meta name="description" content="Free domain health checker by Muhammad Naseer. Check DNS, SPF, DKIM, DMARC, CAA, DNSSEC, BIMI, MTA-STS and subdomains instantly, with category scores and copy-paste fixes.">
 <link rel="icon" type="image/svg+xml" href="favicon.svg">
 <meta property="og:title" content="NetDoctor — Is your domain actually healthy?">
@@ -229,7 +229,7 @@ footer .sig{color:var(--muted)}
 
 <header class="hero">
   <div>
-    <p class="kicker">dns · email · tls · headers · v2 live check</p>
+    <p class="kicker">dns · email · tls · headers · v3 live check</p>
     <h1>Your site loads fine. But is your domain <span class="hl">actually</span> <span class="u">healthy?</span></h1>
     <p class="sub">
     Most domains look fine in a browser while their email can be spoofed and their DNS quietly rots. NetDoctor checks the records that matter and explains every fix in plain English, with copy-paste records. No jargon wall, no fake results.</p>
@@ -238,6 +238,7 @@ footer .sig{color:var(--muted)}
       <span class="chip"><b>EMAIL</b> SPF · DKIM · DMARC · BIMI · MTA-STS</span>
       <span class="chip"><b>SCORE</b> category scores + copy-paste fixes</span>
       <span class="chip"><b>CLI</b> TLS + security headers</span>
+      <span class="chip"><b>v3</b> PDF · bulk · badge · verified · history · attack map</span>
     </div>
   </div>
 
@@ -293,7 +294,8 @@ footer .sig{color:var(--muted)}
   <div class="grid" id="tiles"></div>
   <div id="findings" style="margin-top:16px"></div>
   <p class="note clinote">
-  Honest limit: browsers cannot read TLS certificates or arbitrary response headers, so this page does not fake them. The free CLI checks those too — <code>python -m netdoctor yourdomain.com</code></p>
+  Honest limit: browsers cannot read TLS certificates or arbitrary response headers, so this page does not fake them. The free CLI checks those too — <code>python -m netdoctor yourdomain.com</code><br>
+  New in v3 (CLI): white-label PDF reports (<code>--pdf</code>), bulk scans with CSV (<code>--bulk</code>), a score badge (<code>--badge</code>), verified domain ownership via DNS TXT (<code>--verify-token</code>), scan history with change detection (<code>--save-history</code>), and an attack surface map (<code>--map</code>).</p>
 </section>
 
 <section class="strip">
@@ -566,7 +568,7 @@ $("form").onsubmit = async e => {
     const shareBtn = $("shareBtn");
     shareBtn.textContent = "[ copy share text ]";
     shareBtn.onclick = async () => {
-      const text = `${domain} scored ${score}/100 (Grade ${grade}) on NetDoctor v2 by Muhammad Naseer. DNS ${cats.dns}, Email ${cats.email}. Check your domain: https://solohackerzorg.github.io/netdoctor/`;
+      const text = `${domain} scored ${score}/100 (Grade ${grade}) on NetDoctor v3 by Muhammad Naseer. DNS ${cats.dns}, Email ${cats.email}. Check your domain: https://solohackerzorg.github.io/netdoctor/`;
       try { await navigator.clipboard.writeText(text); shareBtn.textContent = "[ copied ✓ ]"; }
       catch(e) { shareBtn.textContent = text; }
     };

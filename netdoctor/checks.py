@@ -18,7 +18,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-USER_AGENT = "NetDoctor/2.1.0 (+https://github.com/solohackerzorg/netdoctor)"
+USER_AGENT = "NetDoctor/3.0.0 (+https://github.com/solohackerzorg/netdoctor)"
 DOH_URL = "https://dns.google/resolve"
 RECORD_TYPES = ("A", "AAAA", "MX", "TXT", "NS", "CNAME", "CAA")
 DKIM_SELECTORS = ("google", "default", "selector1", "selector2", "k1", "mail",
