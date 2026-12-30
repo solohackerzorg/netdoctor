@@ -253,7 +253,7 @@ footer .sig{color:var(--muted)}
       <form id="form">
         <div class="cmd">
           <span class="pfx">$ netdoctor check</span>
-          <input id="domain" placeholder="yourdomain.com" autocomplete="off" spellcheck="false" aria-label="Domain to check" required>
+          <input id="domain" placeholder="yourdomain.com" autocomplete="off" autocapitalize="off" autocorrect="off" inputmode="url" spellcheck="false" aria-label="Domain to check" required>
           <button id="go" type="submit">RUN ▸</button>
         </div>
       </form>
@@ -332,24 +332,42 @@ document.querySelectorAll(".try").forEach(b => b.onclick = () => {
 function cleanDomain(raw){
   let v = raw.trim().toLowerCase();
   try { if (v.includes("://")) v = new URL(v).hostname; } catch(e) {}
-  v = v.split("/")[0].split(":")[0].replace(/^www\./, "").replace(/\.+$/, "");
+  v = v.split("/")[0].split(":")[0].replace(/^www\./, "").replace(/\.$/, "");
+  if (v.startsWith(".")) return null;
+  // Internationalised domains become punycode, the form DNS actually uses.
+  if (/[^\x00-\x7F]/.test(v)) { try { v = new URL("https://" + v).hostname; } catch(e) { return null; } }
   const labels = v.split(".");
   const ok = v.length <= 253 && labels.length >= 2
     && labels.every(l => l.length >= 1 && l.length <= 63 && /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(l))
     && (/^[a-z]{2,}$/.test(labels[labels.length-1]) || /^xn--[a-z0-9-]+$/.test(labels[labels.length-1]));
   return ok ? v : null;
 }
+const TYPE_CODES = {A:1, NS:2, CNAME:5, MX:15, TXT:16, AAAA:28, DS:43, CAA:257};
 async function doh(name, type){
   const r = await fetch(`https://dns.google/resolve?name=${encodeURIComponent(name)}&type=${type}`,
     {headers: {"Accept": "application/dns-json"}, signal: AbortSignal.timeout(8000)});
   if (!r.ok) throw new Error("DNS lookup failed");
   const j = await r.json();
-  const answers = (j.Answer || []).map(a => {
-    const chunks = String(a.data).match(/"([^"]*)"/g);
-    return chunks ? chunks.map(c => c.slice(1,-1)).join("") : String(a.data).replace(/^"|"$/g, "");
-  });
+  // Keep only answers of the requested type (an A query for an alias also
+  // returns the CNAME hop), and unquote only TXT-style quoted data so CAA
+  // records keep their flags and tag: 0 issue "letsencrypt.org".
+  const answers = (j.Answer || [])
+    .filter(a => a.type === undefined || a.type === TYPE_CODES[type])
+    .map(a => {
+      const data = String(a.data).trim();
+      if (!data.startsWith('"')) return data;
+      const chunks = data.match(/"([^"]*)"/g);
+      return chunks ? chunks.map(c => c.slice(1,-1)).join("") : data.replace(/^"|"$/g, "");
+    });
   return {answers, ad: !!j.AD, status: j.Status};
 }
+// One failed lookup must not abort the whole scan: unknown is not missing.
+async function dohSafe(name, type){
+  try { return await doh(name, type); }
+  catch(e) { return {answers: [], ad: false, status: null, error: true}; }
+}
+const anchored = (txts, marker) => txts.filter(t =>
+  new RegExp("^\\s*" + marker.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?=[\\s;]|$)", "i").test(t));
 const logEl = $("scanlog");
 function logLine(html){
   const d = document.createElement("div");
@@ -369,54 +387,77 @@ $("form").onsubmit = async e => {
   logLine(`<span class="dim">$</span> netdoctor check <b>${esc(domain)}</b>`);
   try {
     const types = ["A","AAAA","MX","TXT","NS","CNAME","CAA"];
-    const records = {}; let adFlag = false;
+    const records = {}; let adFlag = false; const lookupFailed = new Set();
     for (const t of types) {
       const ln = logLine(`<span class="run"><span class="spin">◐</span></span> <span class="dim">[dns]</span> querying ${t} …`);
-      const res = await doh(domain, t); records[t] = res.answers; if (t === "A") adFlag = res.ad;
+      const res = await dohSafe(domain, t); records[t] = res.answers; if (t === "A") adFlag = res.ad;
+      if (res.error) lookupFailed.add(t);
       const n = records[t].length;
-      ln.innerHTML = n ? `<span class="ok">[✓]</span> <span class="dim">[dns]</span> ${t} — ${n} record${n>1?"s":""}`
+      ln.innerHTML = res.error ? `<span class="warn">[!]</span> <span class="dim">[dns]</span> ${t} — lookup failed (unknown)`
+                       : n ? `<span class="ok">[✓]</span> <span class="dim">[dns]</span> ${t} — ${n} record${n>1?"s":""}`
                        : `<span class="warn">[-]</span> <span class="dim">[dns]</span> ${t} — none`;
     }
-    const ds = (await doh(domain, "DS")).answers;
+    if (lookupFailed.size === types.length) throw new Error("all DNS lookups failed; check your connection and retry");
+    const dsRes = await dohSafe(domain, "DS"); const ds = dsRes.answers;
     const dnssec = ds.length > 0 || adFlag;
     const mailLn = logLine(`<span class="run"><span class="spin">◐</span></span> <span class="dim">[mail]</span> SPF · DKIM selectors · DMARC · BIMI · MTA-STS · TLS-RPT …`);
-    const spf = records.TXT.find(t => /v=spf1/i.test(t)) || null;
-    const dmarc = (await doh("_dmarc."+domain, "TXT")).answers.find(t => /v=dmarc1/i.test(t)) || null;
+    const spfRecords = anchored(records.TXT, "v=spf1");
+    const spf = spfRecords[0] || null;
+    const dmarcRes = await dohSafe("_dmarc."+domain, "TXT");
+    const dmarcRecords = anchored(dmarcRes.answers, "v=dmarc1");
+    const dmarc = dmarcRecords[0] || null;
     const policy = dmarc ? ((dmarc.match(/\bp\s*=\s*(none|quarantine|reject)/i)||[])[1]||"").toLowerCase() : null;
-    const dkim = [], dkimRevoked = [];
+    const dkim = [], dkimRevoked = [], dkimTesting = [];
     for (const sel of SELECTORS) {
-      const txts = (await doh(`${sel}._domainkey.${domain}`, "TXT")).answers;
+      const txts = (await dohSafe(`${sel}._domainkey.${domain}`, "TXT")).answers;
       for (const t of txts) {
-        if (/\bp\s*=\s*[A-Za-z0-9+/=]{20,}/.test(t)) { dkim.push(sel); break; }
-        if (/v=dkim1/i.test(t) && /\bp\s*=\s*(;|$)/.test(t)) { dkimRevoked.push(sel); break; }
+        const tags = {}; t.split(";").forEach(part => { const i = part.indexOf("=");
+          if (i > 0) tags[part.slice(0,i).trim().toLowerCase()] = part.slice(i+1).trim(); });
+        if ((tags.v || "").toLowerCase() !== "dkim1" && !/^[A-Za-z0-9+/=\s]{20,}$/.test(tags.p || "")) continue;
+        if (!tags.p) dkimRevoked.push(sel);
+        else if ((tags.t || "").toLowerCase().split(":").includes("y")) dkimTesting.push(sel);
+        else dkim.push(sel);
+        break;
       }
     }
-    const bimi = (await doh("default._bimi."+domain, "TXT")).answers.find(t => /v=bimi1/i.test(t)) || null;
-    const mtasts = (await doh("_mta-sts."+domain, "TXT")).answers.find(t => /v=stsv1/i.test(t)) || null;
-    const tlsrpt = (await doh("_smtp._tls."+domain, "TXT")).answers.find(t => /v=tlsrptv1/i.test(t)) || null;
+    const bimi = anchored((await dohSafe("default._bimi."+domain, "TXT")).answers, "v=bimi1")[0] || null;
+    const mtasts = anchored((await dohSafe("_mta-sts."+domain, "TXT")).answers, "v=stsv1")[0] || null;
+    const tlsrpt = anchored((await dohSafe("_smtp._tls."+domain, "TXT")).answers, "v=tlsrptv1")[0] || null;
     mailLn.innerHTML = `<span class="${spf?"ok":"bad"}">[${spf?"✓":"✗"}]</span> <span class="dim">[mail]</span> SPF ${spf?"found":"missing"}`
       + ` · DKIM ${dkim.length?esc(dkim.join(",")):(dkimRevoked.length?"revoked ("+esc(dkimRevoked.join(","))+")":"none")} · DMARC ${dmarc?"p="+esc(policy||"?"):"missing"}`
       + ` · BIMI ${bimi?"✓":"✗"} · MTA-STS ${mtasts?"✓":"✗"} · TLS-RPT ${tlsrpt?"✓":"✗"}`;
     const subLn = logLine(`<span class="run"><span class="spin">◐</span></span> <span class="dim">[exposure]</span> common subdomains + dangling CNAME …`);
     const subs = [], dangling = [];
+    // Wildcard DNS answers for every name; only explicit CNAMEs are real then.
+    const probe = await dohSafe(`netdoctor-wildcard-check-7f3a9.${domain}`, "A");
+    const probeCn = await dohSafe(`netdoctor-wildcard-check-7f3a9.${domain}`, "CNAME");
+    const wildcard = probe.answers.length > 0 || probeCn.answers.length > 0;
     for (const sub of SUBS) {
       const host = `${sub}.${domain}`;
-      const a = (await doh(host, "A")).answers, cn = (await doh(host, "CNAME")).answers;
-      if (a.length || cn.length) {
+      const a = (await dohSafe(host, "A")).answers, cn = (await dohSafe(host, "CNAME")).answers;
+      if (cn.length || (a.length && !wildcard)) {
         subs.push({host, target: (cn[0] || a[0] || "")});
         for (const target of cn) {
           const t = target.replace(/\.$/, "");
-          const ta = (await doh(t, "A")).answers, taaaa = (await doh(t, "AAAA")).answers,
-                tc = (await doh(t, "CNAME")).answers;
-          if (!ta.length && !taaaa.length && !tc.length) dangling.push({host, target: t});
+          const ta = await dohSafe(t, "A"), taaaa = await dohSafe(t, "AAAA"),
+                tc = await dohSafe(t, "CNAME");
+          if (!ta.error && !taaaa.error && !tc.error &&
+              !ta.answers.length && !taaaa.answers.length && !tc.answers.length)
+            dangling.push({host, target: t});
         }
       }
     }
-    subLn.innerHTML = `<span class="${dangling.length?"bad":"ok"}">[${dangling.length?"✗":"✓"}]</span> <span class="dim">[exposure]</span> ${subs.length} subdomain(s) found · ${dangling.length} dangling`;
+    subLn.innerHTML = `<span class="${dangling.length?"bad":"ok"}">[${dangling.length?"✗":"✓"}]</span> <span class="dim">[exposure]</span> ${subs.length} subdomain(s) found · ${dangling.length} dangling${wildcard ? " · wildcard DNS" : ""}`;
     let listed = [], blBlocked = false;
-    for (const ip of records.A.filter(x => /^\d+\.\d+\.\d+\.\d+$/.test(x))) {
+    const isPublicIpv4 = ip => { const p = ip.split(".").map(Number);
+      return !(p[0]===10 || p[0]===127 || p[0]===0 || (p[0]===172 && p[1]>=16 && p[1]<=31) ||
+               (p[0]===192 && p[1]===168) || (p[0]===169 && p[1]===254) || p[0]>=224); };
+    const mxHosts = records.MX.map(r => r.trim().split(/\s+/).pop().replace(/\.$/, "")).filter(h => h);
+    let blIps = [...records.A];
+    for (const host of mxHosts) blIps.push(...(await dohSafe(host, "A")).answers);
+    for (const ip of [...new Set(blIps.filter(x => /^\d+\.\d+\.\d+\.\d+$/.test(x) && isPublicIpv4(x)))]) {
       const rev = ip.split(".").reverse().join(".");
-      const ans = (await doh(`${rev}.zen.spamhaus.org`, "A")).answers;
+      const ans = (await dohSafe(`${rev}.zen.spamhaus.org`, "A")).answers;
       if (ans.some(x => x.startsWith("127.0.0."))) listed.push(ip);
       else if (ans.some(x => x.startsWith("127.255.255."))) blBlocked = true;
     }
@@ -432,21 +473,32 @@ $("form").onsubmit = async e => {
     const findings = [];
     const cats = {dns:100, email:100};
     const add = (cat, sev, pts, title, fix, rec) => { cats[cat] = Math.max(0, cats[cat]-pts); findings.push({sev,title,fix,rec}); };
-    const hasMail = records.MX.length > 0;
-    if (!records.A.length && !records.AAAA.length)
+    const mxTargets = records.MX.map(r => r.trim().split(/\s+/).pop().replace(/\.$/, ""));
+    const hasMail = mxTargets.some(t => t);
+    const nullMx = mxTargets.length > 0 && !hasMail;
+    if (lookupFailed.size)
+      add("dns","low",5,`Some DNS lookups failed (${[...lookupFailed].join(", ")}): those results are unknown, not missing`,
+        "Re-run the check; if it persists, check your network or DNS resolver.");
+    if (spfRecords.length > 1)
+      add("email","high",20,`${spfRecords.length} SPF records found: receivers treat multiple SPF records as a permerror`,
+        "Merge them into one v=spf1 TXT record and delete the rest.");
+    if (dmarcRecords.length > 1)
+      add("email","high",15,`${dmarcRecords.length} DMARC records found: receivers ignore DMARC when more than one policy exists`,
+        "Keep exactly one v=DMARC1 TXT record at _dmarc and delete the rest.");
+    if (!records.A.length && !records.AAAA.length && !lookupFailed.has("A") && !lookupFailed.has("AAAA"))
       add("dns","critical",40,"No A or AAAA record","Add an A record pointing to your server IP.", `${domain}. 3600 IN A <your-server-ip>`);
-    if (!records.NS.length)
+    if (!records.NS.length && !lookupFailed.has("NS"))
       add("dns","high",20,"No NS records returned","Check nameserver delegation at your registrar.");
-    if (!records.CAA.length)
+    if (!records.CAA.length && !lookupFailed.has("CAA"))
       add("dns","low",8,"No CAA record: any CA may issue for this domain","Restrict issuance to your CA.", `${domain}. 3600 IN CAA 0 issue "letsencrypt.org"`);
-    if (!dnssec)
+    if (!dnssec && !dsRes.error)
       add("dns","low",8,"DNSSEC is not enabled","Enable signing at your DNS host, then publish the DS record at the registrar.");
     dangling.forEach(d => add("dns","high",20,
       `Dangling CNAME: ${d.host} -> ${d.target} does not resolve (takeover risk)`,
       "Remove the record or reclaim the target service immediately."));
     listed.forEach(ip => add("dns","high",20,`IP ${ip} is listed on Spamhaus ZEN`,
       "Stop the spam source, then request delisting at spamhaus.org."));
-    if (hasMail && !spf)
+    if (hasMail && !spf && !lookupFailed.has("TXT"))
       add("email","high",20,"Email is set up but SPF is missing","Publish an SPF TXT record naming your provider.",
           `${domain}. 3600 IN TXT "v=spf1 include:_spf.google.com -all"`);
     const spfAll = spf ? (spf.toLowerCase().split(/\s+/).find(t => /^[+\-~?]?all$/.test(t)) || null) : null;
@@ -455,15 +507,15 @@ $("form").onsubmit = async e => {
     else if (spfAll === "~all" || spfAll === "?all")
       add("email","medium",8,"SPF ends in soft/neutral fail","Once senders are confirmed, tighten to -all.");
     if (hasMail && !dkim.length)
-      add("email","high",18,dkimRevoked.length?`DKIM key is revoked (empty p=) on selector(s) ${dkimRevoked.join(", ")}`:"No DKIM key found on common selectors","Enable DKIM in your mail provider and publish its selector record.",
+      add("email","high",18,dkimRevoked.length?`DKIM key is revoked (empty p=) on selector(s) ${dkimRevoked.join(", ")}`:(dkimTesting.length?`DKIM is in testing mode (t=y) on selector(s) ${dkimTesting.join(", ")}: receivers ignore failures`:"No DKIM key found on common selectors"),"Enable DKIM in your mail provider and publish its selector record.",
           `google._domainkey.${domain}. 3600 IN TXT "v=DKIM1; k=rsa; p=<public-key-from-provider>"`);
-    if (hasMail && !dmarc)
+    if (hasMail && !dmarc && !dmarcRes.error)
       add("email","high",20,"DMARC record is missing","Publish a DMARC policy, monitor, then tighten to reject.",
           `_dmarc.${domain}. 3600 IN TXT "v=DMARC1; p=none; rua=mailto:dmarc@${domain}"`);
     else if (policy === "none")
       add("email","medium",8,"DMARC policy is p=none (monitor only)","Move to p=quarantine, then p=reject.",
           `_dmarc.${domain}. 3600 IN TXT "v=DMARC1; p=reject; rua=mailto:dmarc@${domain}"`);
-    if (!hasMail && (!spf || !dmarc))
+    if (!hasMail && !lookupFailed.has("TXT") && !dmarcRes.error && (!spf || !dmarc))
       add("email","low",10,"Domain has no MX record but lacks anti-spoofing records",
           "If this domain never sends mail, publish a null SPF and a DMARC reject policy. If it does send, list the real senders instead.",
           `${domain}. 3600 IN TXT "v=spf1 -all"  +  _dmarc.${domain}. 3600 IN TXT "v=DMARC1; p=reject; rua=mailto:dmarc@${domain}"`);
@@ -505,7 +557,7 @@ $("form").onsubmit = async e => {
       + `<div class="tile"><h3>DMARC</h3><p class="${dmarc?"ok":"bad"}">${dmarc?esc(dmarc):"✗ missing"}</p></div>`
       + `<div class="tile"><h3>BIMI · MTA-STS · TLS-RPT</h3><p>${bimi?"✓":"✗"} BIMI · ${mtasts?"✓":"✗"} MTA-STS · ${tlsrpt?"✓":"✗"} TLS-RPT</p></div>`
       + `<div class="tile"><h3>DNSSEC · CAA · Blacklist</h3><p>${dnssec?"✓ signed":"✗ not signed"} · CAA ${records.CAA.length} · blacklist ${listed.length?"LISTED":(blBlocked?"unknown":"clean")}</p></div>`
-      + `<div class="tile"><h3>Subdomains</h3>${subs.length?subs.slice(0,8).map(s=>`<p>${esc(s.host)} → ${esc(s.target)}</p>`).join(""):`<p class="none">— none of the common names —</p>`}</div>`
+      + `<div class="tile"><h3>Subdomains</h3>${wildcard?`<p class="warn">wildcard DNS (*.${esc(domain)}) — only explicit CNAMEs listed</p>`:""}${subs.length?subs.slice(0,8).map(s=>`<p>${esc(s.host)} → ${esc(s.target)}</p>`).join(""):`<p class="none">— none of the common names —</p>`}</div>`
       + `<div class="tile"><h3>Certificate Transparency</h3><p>${ct?`${ct.certs} certificates · ${ct.names} hostnames`:"unavailable right now"}</p></div>`;
     $("findings").innerHTML = findings.length ? findings.map(f =>
       `<div class="finding ${f.sev}"><b>${esc(f.title)}</b><span>${esc(f.fix)}</span>

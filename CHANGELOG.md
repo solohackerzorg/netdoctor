@@ -1,5 +1,32 @@
 # Changelog
 
+## 2.1.0 - 2026-12-30
+
+- TLS: when certificate verification fails (expired, self-signed, wrong
+  hostname), NetDoctor now reads the certificate and reports the exact
+  problem, expiry date and SAN coverage instead of a generic failure.
+- Internationalised domains work: `münchen.de` is checked as its punycode
+  form instead of being rejected (CLI and demo).
+- False-positive fixes: wildcard DNS no longer makes every common subdomain
+  look real (only explicit CNAMEs are listed), a null MX (`0 .`) no longer
+  triggers mail-setup findings, failed DNS lookups are reported as unknown
+  instead of missing records, CSP `frame-ancestors` counts instead of
+  X-Frame-Options, `unsafe-inline` in `style-src` is not flagged as a script
+  risk, and DoH answers are filtered by record type so a CNAME hop is never
+  shown as an A record.
+- False-clean fixes: multiple SPF or DMARC records are flagged (receivers
+  treat them as permerror / ignore the policy), policy markers must start
+  the TXT record so verification strings cannot spoof SPF/DMARC, DKIM
+  testing mode (`t=y`) no longer counts as protection, HTTPS-to-HTTP
+  redirect downgrades and redirect loops are reported, and the Spamhaus
+  check now also covers MX host IPs while skipping private/reserved IPs.
+- Email header analyzer: display-name addresses cannot spoof the From
+  domain, and only the topmost Authentication-Results header is trusted.
+- Demo: one failed DNS lookup no longer aborts the whole scan, and CAA
+  records keep their flags and tag.
+- CLI: `--timeout nan`/huge values are rejected cleanly, and legacy Windows
+  consoles no longer crash on the banner glyphs.
+
 ## 2.0.1 - 2026-12-29
 
 - False-positive fixes: CAA records keep their flags and tag (were shown as the

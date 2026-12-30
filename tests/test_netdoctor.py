@@ -293,3 +293,163 @@ def test_cli_email_headers_missing_file_and_bad_timeout(capsys):
     with pytest.raises(SystemExit) as exc:
         main(["example.com", "--timeout", "0"])
     assert exc.value.code == 2
+
+
+def test_multiple_spf_and_dmarc_records_flagged():
+    def q(d, t):
+        return {("example.com", "TXT"): ["v=spf1 -all", "v=spf1 +all"],
+                ("_dmarc.example.com", "TXT"): ["v=DMARC1; p=reject", "v=DMARC1; p=none"],
+                ("example.com", "MX"): ["10 mail.example.com."],
+                ("example.com", "A"): ["1.2.3.4"],
+                ("example.com", "NS"): ["ns1.example.com."]}.get((d, t), [])
+    dns = dns_checks("example.com", query_fn=q, deep=False)
+    _dns, tls, http = healthy_inputs()
+    ids = {f["id"] for f in score_report("example.com", dns, tls, http)["findings"]}
+    assert {"spf-multiple", "dmarc-multiple"} <= ids
+
+
+def test_policy_marker_must_start_the_record():
+    def q(d, t):
+        return {("example.com", "TXT"): ["verification v=spf1 +all"],
+                ("_dmarc.example.com", "TXT"): ["note v=DMARC1; p=reject"]}.get((d, t), [])
+    dns = dns_checks("example.com", query_fn=q, deep=False)
+    assert dns["spf"] is None and dns["dmarc"] is None
+
+
+def test_null_mx_is_no_mail_not_broken_mail():
+    def q(d, t):
+        return {("example.com", "MX"): ["0 ."], ("example.com", "A"): ["1.2.3.4"],
+                ("example.com", "NS"): ["ns1.example.com."],
+                ("example.com", "TXT"): ["v=spf1 -all"],
+                ("_dmarc.example.com", "TXT"): ["v=DMARC1; p=reject"]}.get((d, t), [])
+    dns = dns_checks("example.com", query_fn=q, deep=False)
+    assert dns["null_mx"] and not dns["has_mail"]
+    _dns, tls, http = healthy_inputs()
+    ids = {f["id"] for f in score_report("example.com", dns, tls, http)["findings"]}
+    assert not ({"no-spf", "no-dkim", "no-dmarc", "no-mta-sts"} & ids)
+
+
+def test_wildcard_dns_does_not_fake_subdomains():
+    def q(d, t):
+        if d == "dev.example.com" and t == "CNAME":
+            return ["gone.example.net."]
+        if d.endswith(".example.com") and t == "A":
+            return ["1.2.3.4"]
+        return {("example.com", "A"): ["1.2.3.4"],
+                ("example.com", "NS"): ["ns1.example.com."]}.get((d, t), [])
+    dns = dns_checks("example.com", query_fn=q)
+    assert dns["wildcard"]
+    assert [s["host"] for s in dns["subdomains"]] == ["dev.example.com"]
+    assert dns["dangling"] == [{"host": "dev.example.com", "target": "gone.example.net"}]
+
+
+def test_answers_filtered_by_record_type():
+    payload = {"Answer": [{"type": 5, "data": "target.example.net."},
+                          {"type": 1, "data": "1.2.3.4"}]}
+    assert _answers(payload, "A") == ["1.2.3.4"]
+    assert _answers(payload, "CNAME") == ["target.example.net."]
+
+
+def test_failed_dns_lookups_are_unknown_not_missing():
+    def boom(d, t):
+        raise OSError("DoH down")
+    dns = dns_checks("example.com", query_fn=boom, deep=False)
+    _dns, tls, http = healthy_inputs()
+    ids = {f["id"] for f in score_report("example.com", dns, tls, http)["findings"]}
+    assert ids == {"dns-lookup-failed"}
+
+
+def test_csp_frame_ancestors_replaces_x_frame_options():
+    dns, tls, http = healthy_inputs()
+    headers = dict(http["headers"])
+    del headers["x-frame-options"]
+    headers["content-security-policy"] = (
+        "default-src 'self'; frame-ancestors 'none'; style-src 'unsafe-inline'")
+    ids = {f["id"] for f in score_report(
+        "example.com", dns, tls, dict(http, headers=headers))["findings"]}
+    assert "header-x-frame-options" not in ids and "csp-unsafe" not in ids
+    headers["content-security-policy"] = "script-src 'unsafe-inline'; frame-ancestors *"
+    ids = {f["id"] for f in score_report(
+        "example.com", dns, tls, dict(http, headers=headers))["findings"]}
+    assert {"csp-unsafe", "csp-frame-ancestors-wildcard"} <= ids
+
+
+def test_redirect_loop_and_https_downgrade():
+    loop = http_check("example.com", fetch_fn=lambda u: (
+        (302, {"Location": "https://example.com/loop"}, b"") if u.startswith("https")
+        else (301, {"Location": "https://example.com/"}, b"")))
+    assert loop["status"] is None and "loop" in loop["error"]
+    dns, tls, http = healthy_inputs()
+    down = dict(http, redirects=[{"from": "https://example.com/",
+                                  "to": "http://example.com/", "status": 302}])
+    ids = {f["id"] for f in score_report("example.com", dns, tls, down)["findings"]}
+    assert "https-downgrade" in ids
+
+
+def test_blacklist_skips_private_and_duplicate_ips():
+    seen = []
+    bl = blacklist_check("example.com", ["192.168.1.1", "8.8.8.8", "8.8.8.8"],
+                         query_fn=lambda d, t: seen.append(d) or [])
+    assert bl["checked"] == ["8.8.8.8"] and bl["skipped"] == ["192.168.1.1"]
+    assert len(seen) == 1
+
+
+def test_mx_host_ips_collected_for_blacklist():
+    from netdoctor.checks import mx_ips
+    dns = {"records": {"MX": ["10 mail.example.com.", "0 ."]}}
+    ips = mx_ips(dns, query_fn=lambda d, t: ["5.6.7.8"] if d == "mail.example.com" else [])
+    assert ips == ["5.6.7.8"]
+
+
+def test_idn_domain_becomes_punycode():
+    assert normalize_domain("münchen.de") == "xn--mnchen-3ya.de"
+    assert normalize_domain("https://www.münchen.de/path") == "xn--mnchen-3ya.de"
+    with pytest.raises(ValueError):
+        normalize_domain("..example.com")
+
+
+def test_dkim_testing_mode_is_not_protection():
+    def q(d, t):
+        return {("example.com", "MX"): ["10 mail.example.com."],
+                ("example.com", "A"): ["1.2.3.4"], ("example.com", "NS"): ["ns1.example.com."],
+                ("google._domainkey.example.com", "TXT"): ["v=DKIM1; t=y; p=" + "A" * 64],
+                ("example.com", "TXT"): ["v=spf1 -all"],
+                ("_dmarc.example.com", "TXT"): ["v=DMARC1; p=reject"]}.get((d, t), [])
+    dns = dns_checks("example.com", query_fn=q, deep=False)
+    _dns, tls, http = healthy_inputs()
+    report = score_report("example.com", dns, tls, http)
+    finding = next(f for f in report["findings"] if f["id"] == "no-dkim")
+    assert "testing mode" in finding["title"]
+
+
+def test_email_header_display_name_cannot_spoof_from():
+    raw = ('From: "x@evil.example" <a@example.com>\n'
+           'Return-Path: <b@example.com>\n'
+           'Authentication-Results: mx; spf=pass\n'
+           'Authentication-Results: forged; spf=fail; dkim=fail\n\n')
+    r = analyze_email_headers(raw)
+    assert r["from_domain"] == "example.com" and r["aligned"]
+    assert r["spf"] == "pass" and r["dkim"] is None
+
+
+def test_tls_verify_failure_reports_certificate_details():
+    dns, _tls, http = healthy_inputs()
+    tls = {"ok": False, "verified": False, "protocol": "TLSv1.3",
+           "cipher": "TLS_AES_256_GCM_SHA384", "issuer": "Test CA",
+           "san": ["other.example"], "san_matches": False,
+           "expires": "2020-01-01", "days_left": -10, "weak_cipher": False,
+           "error": "[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: "
+                    "self-signed certificate (_ssl.c:1000)"}
+    report = score_report("example.com", dns, tls, http)
+    ids = {f["id"] for f in report["findings"]}
+    assert {"tls-verify-failed", "tls-expired", "tls-san"} <= ids
+    title = next(f["title"] for f in report["findings"] if f["id"] == "tls-verify-failed")
+    assert "self-signed" in title and "_ssl.c" not in title
+    text = render(report, color=False)
+    assert "Verification FAILED" in text and "other.example" in text
+
+
+def test_cli_rejects_nan_timeout():
+    with pytest.raises(SystemExit) as exc:
+        main(["example.com", "--timeout", "nan"])
+    assert exc.value.code == 2

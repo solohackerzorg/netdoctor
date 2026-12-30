@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 
 from . import __version__
@@ -42,6 +43,10 @@ def render(report: dict, color: bool = True) -> str:
     sec = dns.get("dnssec", {})
     out.append(f"  DNSSEC {'signed' if sec.get('signed') else 'not signed'}"
                f" · CAA {len(dns.get('caa', []))} record(s)")
+    if dns.get("wildcard"):
+        out.append(paint("Wildcard DNS (*." + report["domain"] +
+                         ") answers for every name; only explicit CNAME "
+                         "subdomains are listed.", "warn", color))
     if dns.get("subdomains"):
         out.append(paint("Subdomains found (common names)", "info", color))
         for s in dns["subdomains"]:
@@ -51,12 +56,20 @@ def render(report: dict, color: bool = True) -> str:
     out.append(paint("Email security", "info", color))
     def mark(ok):
         return paint("✓", "ok", color) if ok else paint("✗", "bad", color)
-    out.append(f"  {mark(dns['spf'])} SPF {dns['spf'] or 'missing'}")
-    valid_dkim = [d for d in dns["dkim"] if not d.get("revoked")]
+    spf_note = ""
+    if len(dns.get("spf_records") or []) > 1:
+        spf_note = paint(f"  ({len(dns['spf_records'])} SPF records: permerror)", "bad", color)
+    out.append(f"  {mark(dns['spf'])} SPF {dns['spf'] or 'missing'}{spf_note}")
+    if dns.get("null_mx"):
+        out.append("  Null MX (0 .): this domain declares it accepts no mail.")
+    valid_dkim = [d for d in dns["dkim"] if not d.get("revoked") and not d.get("testing")]
     revoked_dkim = [d for d in dns["dkim"] if d.get("revoked")]
+    testing_dkim = [d for d in dns["dkim"] if d.get("testing") and not d.get("revoked")]
     dkim_text = ", ".join(d["selector"] for d in valid_dkim) or "no valid selector found"
     if revoked_dkim:
         dkim_text += " (revoked: " + ", ".join(d["selector"] for d in revoked_dkim) + ")"
+    if testing_dkim:
+        dkim_text += " (testing t=y: " + ", ".join(d["selector"] for d in testing_dkim) + ")"
     out.append(f"  {mark(valid_dkim)} DKIM {dkim_text}")
     out.append(f"  {mark(dns['dmarc'])} DMARC {dns['dmarc_policy'] or ('found' if dns['dmarc'] else 'missing')}")
     out.append(f"  {mark(dns.get('mta_sts'))} MTA-STS · {mark(dns.get('tls_rpt'))} TLS-RPT"
@@ -64,7 +77,11 @@ def render(report: dict, color: bool = True) -> str:
     tls = report["tls"]
     out.append("")
     out.append(paint("TLS certificate", "info", color))
-    if tls["ok"]:
+    if tls.get("protocol"):
+        # Shown even when verification failed, so the exact problem
+        # (expired, self-signed, wrong host) is visible, not a generic fail.
+        if tls.get("verified") is False:
+            out.append(paint(f"  Verification FAILED: {tls['error']}", "bad", color))
         out.append(f"  Protocol {tls['protocol']} · Cipher {tls['cipher']} ({tls.get('cipher_bits')} bits)")
         out.append(f"  Issuer   {tls['issuer']}")
         out.append(f"  SAN      {', '.join(tls.get('san', [])[:5]) or 'none'}")
@@ -115,6 +132,13 @@ def render(report: dict, color: bool = True) -> str:
 
 
 def main(argv=None) -> int:
+    # Legacy Windows consoles (cp1252) cannot encode the banner/box glyphs;
+    # degrade to replacement characters instead of crashing.
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
     parser = argparse.ArgumentParser(prog="netdoctor",
         description="Domain health doctor v2: DNS, email security, TLS, HTTP and security headers.")
     parser.add_argument("domain", nargs="?", help="domain to check, e.g. example.com")
@@ -127,8 +151,8 @@ def main(argv=None) -> int:
     parser.add_argument("--timeout", type=float, default=8.0, help="per-check timeout seconds")
     parser.add_argument("--version", action="version", version=f"NetDoctor {__version__}")
     args = parser.parse_args(argv)
-    if args.timeout <= 0:
-        parser.error("--timeout must be a positive number of seconds")
+    if not math.isfinite(args.timeout) or args.timeout <= 0 or args.timeout > 300:
+        parser.error("--timeout must be a positive number of seconds (max 300)")
     if args.email_headers:
         if args.email_headers == "-":
             text = sys.stdin.read()
