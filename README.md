@@ -82,6 +82,8 @@ python -m netdoctor --show-history
 python -m netdoctor example.com --save-history --history-file ./history.jsonl
 ```
 
+Scanning untrusted domains is hardened: DNS TXT values, Server headers and certificate names are stripped of terminal escape sequences before printing, bulk CSV cells are neutralised against spreadsheet formula injection, redirects to private, loopback, link-local or credential-carrying URLs are refused instead of followed, and an SPF record like `v=spf1 +all -all` is reported for what it is (the first `all` wins) instead of scoring clean.
+
 Bulk mode never lets one bad domain kill the batch: invalid or failing
 domains come back as error rows in the table and CSV, and the exit code is
 `1` if any domain errors or scores below `--fail-under` (default 50), which
@@ -111,7 +113,7 @@ python -m netdoctor example.com
 
 ## Web demo
 
-The [live demo](https://solohackerzorg.github.io/netdoctor/) runs the DNS and Email categories in your browser: records, CAA, DNSSEC, SPF, DKIM selectors, DMARC, BIMI, MTA-STS TXT record, TLS-RPT, subdomain discovery, dangling CNAME, blacklist and CT log summary, with category bars and copy-paste fixes. Browsers cannot read TLS certificates or arbitrary response headers, so the TLS and Headers categories live in the CLI. The demo says so on the page instead of faking results.
+The [live demo](https://solohackerzorg.github.io/netdoctor/) runs the DNS and Email categories in your browser. Reports are shareable: `https://solohackerzorg.github.io/netdoctor/?domain=example.com` prefills that domain and runs the scan automatically, the address bar updates to the shareable link after every scan, the copy button shares that exact report link, and the score badge Markdown links to the same deep link. The demo checks: records, CAA, DNSSEC, SPF, DKIM selectors, DMARC, BIMI, MTA-STS TXT record, TLS-RPT, subdomain discovery, dangling CNAME, blacklist and CT log summary, with category bars and copy-paste fixes. Browsers cannot read TLS certificates or arbitrary response headers, so the TLS and Headers categories live in the CLI. The demo says so on the page instead of faking results.
 
 ## How scoring works
 

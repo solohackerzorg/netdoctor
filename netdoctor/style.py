@@ -2,7 +2,19 @@
 from __future__ import annotations
 
 import os
+import re
 import sys
+
+# C0/C1 controls (ESC, BEL, CR, LF, ...) plus Unicode bidi overrides. A
+# checked domain controls its DNS TXT records, Server header and TLS
+# names, so printing them raw would let a hostile domain inject ANSI
+# escapes and fake report lines into the terminal of whoever scans it.
+_CONTROLS = re.compile(r"[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]")
+
+
+def safe_text(value) -> str:
+    """Remote-derived string made safe to print: controls become spaces."""
+    return _CONTROLS.sub(" ", str(value if value is not None else ""))
 
 BANNER = r"""
  _   _      _   ____             _

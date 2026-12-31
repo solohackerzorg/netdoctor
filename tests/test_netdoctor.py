@@ -453,3 +453,77 @@ def test_cli_rejects_nan_timeout():
     with pytest.raises(SystemExit) as exc:
         main(["example.com", "--timeout", "nan"])
     assert exc.value.code == 2
+
+
+# --- 3.1.0: hostile-domain hardening ---------------------------------------
+
+def test_spf_first_all_wins_and_multiple_all_is_invalid():
+    info = spf_analysis("v=spf1 +all -all")
+    assert info["all"] == "+all"  # first match wins; +all is not hidden
+    assert info["multiple_all"] is True
+    dns, tls, http = healthy_inputs()
+    dns["spf"] = "v=spf1 +all -all"
+    dns["spf_info"] = info
+    ids = {f["id"] for f in score_report("example.com", dns, tls, http)["findings"]}
+    assert "spf-plus-all" in ids and "spf-invalid" in ids
+
+
+def test_spf_unknown_mechanism_is_invalid_not_clean():
+    info = spf_analysis("v=spf1 garbage -all")
+    assert info["invalid_terms"] == ["garbage"]
+    dns, tls, http = healthy_inputs()
+    dns["spf"] = "v=spf1 garbage -all"
+    dns["spf_info"] = info
+    ids = {f["id"] for f in score_report("example.com", dns, tls, http)["findings"]}
+    assert "spf-invalid" in ids
+    ok = spf_analysis("v=spf1 ip4:93.184.216.0/24 ip6:2606:2800::/32 "
+                      "include:_spf.google.com exp=why.example.com -all")
+    assert ok["invalid_terms"] == [] and ok["all"] == "-all"
+
+
+def test_http_redirect_to_private_or_local_hosts_refused():
+    targets = ["http://169.254.169.254/latest/meta-data/",
+               "http://127.0.0.1:8080/admin", "http://[::1]/",
+               "http://[::ffff:127.0.0.1]/", "http://10.0.0.5/",
+               "http://192.168.1.1/", "http://localhost:9000/",
+               "http://db.internal/", "http://2130706433/",
+               "http://0x7f000001/", "https://user:pass@example.org/"]
+    for target in targets:
+        seen = []
+
+        def fetch(url, target=target):
+            seen.append(url)
+            if url == "https://example.com/":
+                return 302, {"Location": target}, b""
+            return 301, {"Location": "https://example.com/"}, b""
+
+        http = http_check("example.com", fetch_fn=fetch)
+        assert target not in seen, target
+        assert http["error"] and "Refused redirect" in http["error"], target
+
+
+def test_http_redirect_to_public_ip_still_followed():
+    def fetch(url):
+        if url == "https://example.com/":
+            return 302, {"Location": "https://93.184.216.34/"}, b""
+        if url.startswith("http://"):
+            return 301, {"Location": "https://example.com/"}, b""
+        return 200, {}, b"ok"
+    http = http_check("example.com", fetch_fn=fetch)
+    assert http["ok"] and http["final_url"] == "https://93.184.216.34/"
+
+
+def test_render_strips_terminal_escapes_from_remote_strings():
+    dns, tls, http = healthy_inputs()
+    dns["records"]["TXT"] = ["v=spf1 -all\x1b[2J\x1b[HFAKE REPORT\nScore 100"]
+    dns["spf"] = dns["records"]["TXT"][0]
+    tls["issuer"] = "Evil CA\x1b]8;;https://evil.example\x07click\x1b]8;;\x07"
+    http["fingerprint"] = {"server": "nginx\x1b[31mRED\rOVERWRITE",
+                           "cdn_waf": None, "technology": ["PHP\x07"]}
+    report = score_report("example.com", dns, tls, http)
+    for color in (False, True):
+        text = render(report, color=color)
+        assert "\x1b]8" not in text and "\x07" not in text and "\r" not in text
+        assert "FAKE REPORT\nScore" not in text
+        if not color:
+            assert "\x1b" not in text

@@ -1,4 +1,4 @@
-"""NetDoctor checks v2: DNS, email security, TLS, HTTP and headers.
+"""NetDoctor checks: DNS, email security, TLS, HTTP and headers.
 
 Only the domain the user provides is checked. No port scanning, no
 intrusive probing, short timeouts, one request at a time. English only.
@@ -18,7 +18,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-USER_AGENT = "NetDoctor/3.0.0 (+https://github.com/solohackerzorg/netdoctor)"
+USER_AGENT = "NetDoctor/3.1.0 (+https://github.com/solohackerzorg/netdoctor)"
 DOH_URL = "https://dns.google/resolve"
 RECORD_TYPES = ("A", "AAAA", "MX", "TXT", "NS", "CNAME", "CAA")
 DKIM_SELECTORS = ("google", "default", "selector1", "selector2", "k1", "mail",
@@ -143,20 +143,49 @@ def _tags(record: str) -> dict:
     return out
 
 
+_SPF_MECHANISMS = ("all", "include", "a", "mx", "ptr", "exists", "ip4", "ip6")
+_SPF_MODIFIERS = ("redirect", "exp")
+
+
 def spf_analysis(spf: str | None) -> dict:
     if not spf:
         return {"present": False}
     terms = spf.lower().split()
     lookups = 0
     all_term = None
+    all_count = 0
+    invalid_terms = []
     for term in terms[1:]:  # skip the v=spf1 version term
         mechanism = term.lstrip("+-~?")
         name = re.split(r"[:=/]", mechanism, maxsplit=1)[0]
         if name in ("include", "a", "mx", "ptr", "exists", "redirect"):
             lookups += 1
         if mechanism == "all":
-            all_term = term if term[0] in "+-~?" else "+all"
+            all_count += 1
+            # Receivers evaluate left to right and stop at the first
+            # match, so the FIRST all term decides: "v=spf1 +all -all"
+            # authorises everyone, it is not a clean -all record.
+            if all_term is None:
+                all_term = term if term[0] in "+-~?" else "+all"
+        elif name in _SPF_MECHANISMS:
+            if name in ("ip4", "ip6"):
+                value = mechanism.split(":", 1)[1] if ":" in mechanism else ""
+                try:
+                    ipaddress.ip_network(value, strict=False)
+                except ValueError:
+                    invalid_terms.append(term)
+            elif name in ("include", "exists") and ":" not in mechanism:
+                invalid_terms.append(term)
+        elif name in _SPF_MODIFIERS and "=" in mechanism \
+                and term[0] not in "+-~?":
+            pass  # redirect= / exp= modifiers take no qualifier
+        else:
+            # Unknown mechanism or malformed term: receivers permerror,
+            # so the record must not score as clean.
+            invalid_terms.append(term)
     return {"present": True, "all": all_term,
+            "multiple_all": all_count > 1,
+            "invalid_terms": invalid_terms,
             "lookups": lookups, "over_lookup_limit": lookups > 10}
 
 
@@ -473,6 +502,50 @@ def fingerprint(headers: dict) -> dict:
             "http_version_hint": h.get("alt-svc")}
 
 
+_LOCAL_SUFFIXES = (".localhost", ".local", ".internal", ".intranet",
+                   ".home.arpa", ".lan", ".corp", ".home")
+
+
+def _redirect_blocked(url: str) -> str | None:
+    """Why a redirect target must not be fetched, or None if it may.
+
+    The domain the user typed is their choice, but a redirect is chosen
+    by that domain's server. Following one into loopback, private,
+    link-local (cloud metadata) or otherwise non-global addresses would
+    turn a bulk scan of untrusted lists into an SSRF-shaped probe of the
+    scanner's own network, so those targets are refused. Hostnames that
+    merely resolve to private addresses cannot be checked without a
+    DNS-rebinding race and stay out of scope for a local CLI (see
+    SECURITY.md)."""
+    parts = urllib.parse.urlparse(url)
+    if parts.username or parts.password:
+        return "it carries embedded credentials"
+    host = (parts.hostname or "").rstrip(".").lower()
+    if not host:
+        return "it has no host"
+    if host == "localhost" or host.endswith(_LOCAL_SUFFIXES):
+        return f"{host} is a local/internal name"
+    addr = None
+    try:
+        addr = ipaddress.ip_address(host)
+    except ValueError:
+        # inet_aton forms (2130706433, 0x7f000001, 0177.0.0.1) resolve
+        # as IPs in socket code even though they are not dotted quads.
+        if re.fullmatch(r"(0x[0-9a-f]+|[0-9]+)(\.(0x[0-9a-f]+|[0-9]+)){0,3}",
+                        host):
+            try:
+                addr = ipaddress.ip_address(socket.inet_aton(host))
+            except OSError:
+                return f"{host} is a malformed IP address"
+    if addr is not None:
+        mapped = getattr(addr, "ipv4_mapped", None)
+        if mapped is not None:
+            addr = mapped
+        if not addr.is_global:
+            return f"{host} is a private/reserved address"
+    return None
+
+
 def http_check(domain: str, timeout: float = 8.0, fetch_fn=None) -> dict:
     fetch = fetch_fn or (lambda u: _fetch_once(u, timeout))
     result = {"ok": False, "status": None, "final_url": None, "redirects": [],
@@ -492,6 +565,13 @@ def http_check(domain: str, timeout: float = 8.0, fetch_fn=None) -> dict:
                     result["status"] = status
                     result["final_url"] = url
                     result["error"] = f"Refused redirect to non-HTTP URL: {nxt}"
+                    break
+                blocked = _redirect_blocked(nxt)
+                if blocked:
+                    result["status"] = status
+                    result["final_url"] = url
+                    result["error"] = (f"Refused redirect to {nxt}: "
+                                       f"{blocked}")
                     break
                 result["redirects"].append({"from": url, "to": nxt, "status": status})
                 url = nxt
@@ -630,6 +710,18 @@ def score_report(domain: str, dns: dict, tls: dict, http: dict,
         findings.append(_finding("spf-soft", "email", "medium", 8,
             f"SPF ends in {spf_info['all']} (soft/neutral fail)",
             "Once senders are confirmed, tighten to -all."))
+    if spf_info.get("multiple_all") or spf_info.get("invalid_terms"):
+        problems = []
+        if spf_info.get("multiple_all"):
+            problems.append("more than one all term (only the first is "
+                            "evaluated, the rest are dead weight)")
+        if spf_info.get("invalid_terms"):
+            problems.append("unrecognised term(s): "
+                            + ", ".join(spf_info["invalid_terms"][:5]))
+        findings.append(_finding("spf-invalid", "email", "high", 15,
+            "SPF record is invalid: " + "; ".join(problems) +
+            ". Receivers may permerror and reject the mail.",
+            "Keep one valid mechanism list ending in a single -all."))
     if spf_info.get("over_lookup_limit"):
         findings.append(_finding("spf-lookups", "email", "medium", 10,
             f"SPF uses about {spf_info['lookups']} DNS lookups; the limit is 10 and receivers may permerror",

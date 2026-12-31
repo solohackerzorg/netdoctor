@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "netdoctor"
-version = "3.0.0"
+version = "3.1.0"
 description = "Domain health checker CLI for DNS, SPF, DMARC, TLS certificate, redirects and security headers, with category scores and copy-paste fixes."
 readme = "README.md"
 requires-python = ">=3.10"

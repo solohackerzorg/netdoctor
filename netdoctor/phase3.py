@@ -21,6 +21,7 @@ import textwrap
 from concurrent.futures import ThreadPoolExecutor
 
 from .checks import doh_query, normalize_domain
+from .style import safe_text
 
 VERIFY_PREFIX = "netdoctor-verify="
 CAT_LABELS = {"dns": "DNS", "email": "Email", "tls": "TLS", "headers": "Headers"}
@@ -166,7 +167,7 @@ def attack_surface(report: dict) -> dict:
 
 
 def render_attack_map_text(amap: dict) -> str:
-    lines = [f"Attack surface map for {amap['domain']} "
+    lines = [f"Attack surface map for {safe_text(amap['domain'])} "
              f"({amap['node_count']} nodes, {amap['edge_count']} links)"]
     by_id = {n["id"]: n for n in amap["nodes"]}
     children: dict[str, list[dict]] = {}
@@ -180,14 +181,14 @@ def render_attack_map_text(amap: dict) -> str:
             target = by_id.get(e["to"], {"label": e["to"], "kind": "?", "risk": "info"})
             flag = "  <-- HIGH RISK" if target["risk"] == "high" else ""
             lines.append(f"{prefix}{'└─' if last else '├─'} [{target['kind']}] "
-                         f"{target['label']} ({e['relation']}){flag}")
+                         f"{safe_text(target['label'])} ({safe_text(e['relation'])}){flag}")
             if e["to"] not in seen:
                 walk(e["to"], prefix + ("   " if last else "│  "), seen | {e["to"]})
 
-    lines.append(amap["domain"])
+    lines.append(safe_text(amap["domain"]))
     walk(root_id, "", {root_id})
     if amap["high_risk"]:
-        lines.append("High risk: " + ", ".join(amap["high_risk"]))
+        lines.append("High risk: " + ", ".join(safe_text(x) for x in amap["high_risk"]))
     return "\n".join(lines)
 
 
@@ -212,7 +213,7 @@ def attack_map_svg(amap: dict, width: int = 1100) -> str:
         # Alternate two rings so labels stay readable with many nodes.
         r = ring_r if i % 2 == 0 else ring_r * 0.68
         pos[n["id"]] = (cx + r * math.cos(angle), cy + r * math.sin(angle))
-    esc = html.escape
+    esc = lambda v: html.escape(safe_text(v))
     out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" '
            f'viewBox="0 0 {size:.0f} {size:.0f}" role="img">',
            f"<title>Attack surface map for {esc(amap['domain'])}</title>",
@@ -259,7 +260,7 @@ def badge_svg(report: dict, label: str = "NetDoctor") -> str:
     left_w = 14 + len(label) * 7
     right_w = 14 + len(right) * 7
     total = left_w + right_w
-    esc = html.escape
+    esc = lambda v: html.escape(safe_text(v))
     return f'''<svg xmlns="http://www.w3.org/2000/svg" width="{total}" height="20" role="img" aria-label="{esc(label)}: {esc(right)}">
 <title>{esc(label)}: {esc(right)}</title>
 <linearGradient id="s" x2="0" y2="100%"><stop offset="0" stop-color="#bbb" stop-opacity=".1"/><stop offset="1" stop-opacity=".1"/></linearGradient>
@@ -410,6 +411,17 @@ def bulk_scan(domains: list[str], diagnose_fn, workers: int = 4) -> list[dict]:
         return list(pool.map(run, domains))
 
 
+def _csv_safe(value):
+    """Neutralise spreadsheet formula injection.
+
+    Bulk lists are untrusted input: a "domain" like =2+2 or an error
+    string starting with @, + or - would run as a formula when the CSV
+    is opened in Excel/Sheets. A leading apostrophe forces text."""
+    if isinstance(value, str) and value.lstrip(" \t\r\n")[:1] in ("=", "+", "-", "@"):
+        return "'" + value
+    return value
+
+
 def bulk_csv(reports: list[dict]) -> str:
     buf = io.StringIO()
     writer = csv.writer(buf)
@@ -417,11 +429,11 @@ def bulk_csv(reports: list[dict]) -> str:
                      "headers", "findings", "verified", "error"])
     for r in reports:
         if r.get("error"):
-            writer.writerow([r["domain"], "", "", "", "", "", "", "", "",
-                             r["error"]])
+            writer.writerow([_csv_safe(r["domain"]), "", "", "", "", "", "", "", "",
+                             _csv_safe(r["error"])])
         else:
             cats = r["categories"]
-            writer.writerow([r["domain"], r["score"], r["grade"],
+            writer.writerow([_csv_safe(r["domain"]), r["score"], _csv_safe(r["grade"]),
                              cats["dns"]["score"], cats["email"]["score"],
                              cats["tls"]["score"], cats["headers"]["score"],
                              len(r["findings"]),
@@ -434,11 +446,11 @@ def render_bulk(reports: list[dict]) -> str:
              f"{'Email':>5} {'TLS':>4} {'Head':>4}  Fixes"]
     for r in reports:
         if r.get("error"):
-            lines.append(f"{r['domain'][:34]:<34} ERROR: {r['error']}")
+            lines.append(f"{safe_text(r['domain'])[:34]:<34} ERROR: {safe_text(r['error'])}")
         else:
             c = r["categories"]
             verified = " verified" if (r.get("ownership") or {}).get("verified") else ""
-            lines.append(f"{r['domain'][:34]:<34} {r['score']:>5} {r['grade']:<5} "
+            lines.append(f"{safe_text(r['domain'])[:34]:<34} {r['score']:>5} {safe_text(r['grade']):<5} "
                          f"{c['dns']['score']:>4} {c['email']['score']:>5} "
                          f"{c['tls']['score']:>4} {c['headers']['score']:>4}  "
                          f"{len(r['findings'])}{verified}")
@@ -447,7 +459,7 @@ def render_bulk(reports: list[dict]) -> str:
         avg = round(sum(r["score"] for r in ok) / len(ok))
         worst = min(ok, key=lambda r: r["score"])
         lines.append(f"\n{len(ok)} scanned, average {avg}/100, "
-                     f"lowest {worst['domain']} ({worst['score']}/100)"
+                     f"lowest {safe_text(worst['domain'])} ({worst['score']}/100)"
                      + (f", {len(reports) - len(ok)} error(s)"
                         if len(reports) > len(ok) else ""))
     return "\n".join(lines)
@@ -460,7 +472,7 @@ def render_bulk(reports: list[dict]) -> str:
 def _pdf_escape(text: str) -> str:
     # Helvetica core font is WinAnsi; replace anything outside it honestly
     # with '?' rather than emitting broken bytes.
-    safe = str(text).encode("cp1252", "replace").decode("cp1252")
+    safe = safe_text(text).encode("cp1252", "replace").decode("cp1252")
     return safe.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
 
 

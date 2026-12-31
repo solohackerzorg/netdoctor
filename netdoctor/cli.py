@@ -15,7 +15,7 @@ from .phase3 import (attach_ownership, attack_map_svg, attack_surface,
                      parse_domain_list, pdf_report, render_attack_map_text,
                      render_bulk, render_diff, save_history,
                      verification_record)
-from .style import banner, box, paint, use_color
+from .style import banner, box, paint, safe_text, use_color
 
 CAT_LABELS = {"dns": "DNS", "email": "Email", "tls": "TLS", "headers": "Headers"}
 
@@ -49,7 +49,7 @@ def render(report: dict, color: bool = True) -> str:
     out.append("")
     out.append(paint("DNS records", "info", color))
     for rtype, values in dns["records"].items():
-        shown = ", ".join(values[:4]) if values else paint("none", "dim", color)
+        shown = ", ".join(safe_text(v) for v in values[:4]) if values else paint("none", "dim", color)
         out.append(f"  {rtype:<6} {shown}")
     sec = dns.get("dnssec", {})
     out.append(f"  DNSSEC {'signed' if sec.get('signed') else 'not signed'}"
@@ -61,8 +61,8 @@ def render(report: dict, color: bool = True) -> str:
     if dns.get("subdomains"):
         out.append(paint("Subdomains found (common names)", "info", color))
         for s in dns["subdomains"]:
-            target = ", ".join(s["cname"] or s["a"])
-            out.append(f"  {s['host']} -> {target}")
+            target = ", ".join(safe_text(t) for t in (s["cname"] or s["a"]))
+            out.append(f"  {safe_text(s['host'])} -> {target}")
     out.append("")
     out.append(paint("Email security", "info", color))
     def mark(ok):
@@ -70,17 +70,17 @@ def render(report: dict, color: bool = True) -> str:
     spf_note = ""
     if len(dns.get("spf_records") or []) > 1:
         spf_note = paint(f"  ({len(dns['spf_records'])} SPF records: permerror)", "bad", color)
-    out.append(f"  {mark(dns['spf'])} SPF {dns['spf'] or 'missing'}{spf_note}")
+    out.append(f"  {mark(dns['spf'])} SPF {safe_text(dns['spf']) if dns['spf'] else 'missing'}{spf_note}")
     if dns.get("null_mx"):
         out.append("  Null MX (0 .): this domain declares it accepts no mail.")
     valid_dkim = [d for d in dns["dkim"] if not d.get("revoked") and not d.get("testing")]
     revoked_dkim = [d for d in dns["dkim"] if d.get("revoked")]
     testing_dkim = [d for d in dns["dkim"] if d.get("testing") and not d.get("revoked")]
-    dkim_text = ", ".join(d["selector"] for d in valid_dkim) or "no valid selector found"
+    dkim_text = ", ".join(safe_text(d["selector"]) for d in valid_dkim) or "no valid selector found"
     if revoked_dkim:
-        dkim_text += " (revoked: " + ", ".join(d["selector"] for d in revoked_dkim) + ")"
+        dkim_text += " (revoked: " + ", ".join(safe_text(d["selector"]) for d in revoked_dkim) + ")"
     if testing_dkim:
-        dkim_text += " (testing t=y: " + ", ".join(d["selector"] for d in testing_dkim) + ")"
+        dkim_text += " (testing t=y: " + ", ".join(safe_text(d["selector"]) for d in testing_dkim) + ")"
     out.append(f"  {mark(valid_dkim)} DKIM {dkim_text}")
     out.append(f"  {mark(dns['dmarc'])} DMARC {dns['dmarc_policy'] or ('found' if dns['dmarc'] else 'missing')}")
     out.append(f"  {mark(dns.get('mta_sts'))} MTA-STS · {mark(dns.get('tls_rpt'))} TLS-RPT"
@@ -92,21 +92,21 @@ def render(report: dict, color: bool = True) -> str:
         # Shown even when verification failed, so the exact problem
         # (expired, self-signed, wrong host) is visible, not a generic fail.
         if tls.get("verified") is False:
-            out.append(paint(f"  Verification FAILED: {tls['error']}", "bad", color))
-        out.append(f"  Protocol {tls['protocol']} · Cipher {tls['cipher']} ({tls.get('cipher_bits')} bits)")
-        out.append(f"  Issuer   {tls['issuer']}")
-        out.append(f"  SAN      {', '.join(tls.get('san', [])[:5]) or 'none'}")
+            out.append(paint(f"  Verification FAILED: {safe_text(tls['error'])}", "bad", color))
+        out.append(f"  Protocol {safe_text(tls['protocol'])} · Cipher {safe_text(tls['cipher'])} ({tls.get('cipher_bits')} bits)")
+        out.append(f"  Issuer   {safe_text(tls['issuer'])}")
+        out.append(f"  SAN      {', '.join(safe_text(x) for x in tls.get('san', [])[:5]) or 'none'}")
         out.append(f"  Expires  {tls['expires']} ({tls['days_left']} days left)")
     else:
-        out.append(paint(f"  Failed: {tls['error']}", "bad", color))
+        out.append(paint(f"  Failed: {safe_text(tls['error'])}", "bad", color))
     http = report["http"]
     out.append("")
     out.append(paint("HTTP & security headers", "info", color))
-    out.append(f"  Status {http['status']} · {http['response_ms']} ms · {http['final_url']}")
+    out.append(f"  Status {http['status']} · {http['response_ms']} ms · {safe_text(http['final_url'])}")
     fp = http.get("fingerprint") or {}
     if fp.get("server") or fp.get("cdn_waf") or fp.get("technology"):
-        out.append(f"  Server {fp.get('server') or '?'} · CDN/WAF {fp.get('cdn_waf') or 'none detected'}"
-                   + (f" · Tech {', '.join(fp['technology'])}" if fp.get("technology") else ""))
+        out.append(f"  Server {safe_text(fp.get('server')) or '?'} · CDN/WAF {safe_text(fp.get('cdn_waf')) or 'none detected'}"
+                   + (f" · Tech {', '.join(safe_text(t) for t in fp['technology'])}" if fp.get("technology") else ""))
     out.append(f"  Redirects: {len(http['redirects'])} · HTTP to HTTPS: {http['http_redirects_to_https']}")
     for key, (label, _why) in SECURITY_HEADERS.items():
         present = key in http["headers"]
@@ -133,10 +133,10 @@ def render(report: dict, color: bool = True) -> str:
     for i, finding in enumerate(report["findings"], 1):
         sev_kind = {"critical": "bad", "high": "bad", "medium": "warn", "low": "dim"}[finding["severity"]]
         out.append(paint(f"  {i}. [{finding['severity'].upper()}] ", sev_kind, color)
-                   + f"[{CAT_LABELS[finding['category']]}] {finding['title']}")
-        out.append(f"     Fix: {finding['fix']}")
+                   + f"[{CAT_LABELS[finding['category']]}] {safe_text(finding['title'])}")
+        out.append(f"     Fix: {safe_text(finding['fix'])}")
         if finding.get("fix_record"):
-            out.append(paint(f"     Copy-paste: {finding['fix_record']}", "accent", color))
+            out.append(paint(f"     Copy-paste: {safe_text(finding['fix_record'])}", "accent", color))
     out.append("")
     out.append(paint("Only the domain you provided was checked. No port scanning.", "dim", color))
     return "\n".join(out)
@@ -241,7 +241,7 @@ def main(argv=None) -> int:
         else:
             print(banner(use_color(not args.no_color)))
             for k, v in result.items():
-                print(f"  {k:<20} {v}")
+                print(f"  {k:<20} {safe_text(v)}")
         return 0
     if args.show_history:
         rows = load_history(args.history_file or default_history_path())
@@ -254,7 +254,7 @@ def main(argv=None) -> int:
             print("No scan history recorded yet. Run a scan with --save-history.")
         else:
             for r in rows:
-                print(f"{r.get('ts', '?')}  {r['domain']:<34} "
+                print(f"{safe_text(r.get('ts', '?'))}  {safe_text(r['domain']):<34} "
                       f"{r.get('score', '?')}/100 {r.get('grade', '')}"
                       + ("  verified" if r.get("verified") else ""))
         return 0
@@ -310,7 +310,7 @@ def main(argv=None) -> int:
             print(f"{result['domain']}: ownership VERIFIED (DNS TXT record found).")
         elif result.get("unknown"):
             print(f"{result['domain']}: ownership unknown, the DNS lookup "
-                  f"failed ({result.get('error')}). Try again.")
+                  f"failed ({safe_text(result.get('error'))}). Try again.")
         else:
             print(f"{result['domain']}: not verified. No matching TXT record "
                   f"at {result['name']}. Run with --verify-token for the "
@@ -399,7 +399,7 @@ def main(argv=None) -> int:
         print(banner(use_color(not args.no_color)))
         print(render_bulk(reports))
         for domain, diff in diffs.items():
-            print(f"\n{domain}: " + render_diff(diff))
+            print(f"\n{safe_text(domain)}: " + render_diff(diff))
         if args.csv and wrote:
             print(f"\nCSV written to {args.csv}")
         if args.pdf and wrote:

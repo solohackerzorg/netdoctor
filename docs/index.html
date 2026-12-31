@@ -238,7 +238,7 @@ footer .sig{color:var(--muted)}
       <span class="chip"><b>EMAIL</b> SPF · DKIM · DMARC · BIMI · MTA-STS</span>
       <span class="chip"><b>SCORE</b> category scores + copy-paste fixes</span>
       <span class="chip"><b>CLI</b> TLS + security headers</span>
-      <span class="chip"><b>v3</b> PDF · bulk · badge · verified · history · attack map</span>
+      <span class="chip"><b>v3.1</b> shareable ?domain= links · PDF · bulk · badge · verified · history · attack map</span>
     </div>
   </div>
 
@@ -287,7 +287,7 @@ footer .sig{color:var(--muted)}
     <div>
       <h2 id="reportTitle"></h2>
       <p class="note" id="reportSub"></p>
-      <button class="sharebtn" id="shareBtn" type="button">[ copy share text ]</button>
+      <button class="sharebtn" id="shareBtn" type="button">[ copy share link ]</button>
     </div>
   </div>
   <div class="grid" id="cats"></div>
@@ -328,7 +328,9 @@ footer .sig{color:var(--muted)}
 <script>
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let scanning = false;
 document.querySelectorAll(".try").forEach(b => b.onclick = () => {
+  if (scanning) return;
   $("domain").value = b.dataset.domain; $("form").requestSubmit();
 });
 function cleanDomain(raw){
@@ -381,8 +383,13 @@ const SUBS = ["www","mail","api","dev","staging","admin","vpn","blog","shop","ap
 
 $("form").onsubmit = async e => {
   e.preventDefault();
+  if (scanning) return;
   const domain = cleanDomain($("domain").value);
   if (!domain) { $("status").textContent = "enter a valid domain, e.g. example.com"; return; }
+  scanning = true;
+  document.querySelectorAll(".try").forEach(b => b.disabled = true);
+  // Make the address bar itself the shareable link for this report.
+  try { history.replaceState(null, "", "?domain=" + encodeURIComponent(domain)); } catch(e) {}
   $("go").disabled = true; $("go").textContent = "SCANNING…";
   $("report").classList.add("hidden");
   logEl.style.display = "block"; logEl.innerHTML = "";
@@ -508,6 +515,18 @@ $("form").onsubmit = async e => {
       add("email","critical",25,"SPF ends in +all: anyone may send as this domain","Change +all to -all.");
     else if (spfAll === "~all" || spfAll === "?all")
       add("email","medium",8,"SPF ends in soft/neutral fail","Once senders are confirmed, tighten to -all.");
+    if (spf) {
+      const terms = spf.toLowerCase().split(/\s+/).slice(1);
+      const allCount = terms.filter(t => /^[+\-~?]?all$/.test(t)).length;
+      const known = ["all","include","a","mx","ptr","exists","ip4","ip6","redirect","exp"];
+      const invalid = terms.filter(t => !known.includes(t.replace(/^[+\-~?]/, "").split(/[:=/]/)[0]));
+      if (allCount > 1 || invalid.length)
+        add("email","high",15,
+          "SPF record is invalid: " + [allCount > 1 ? "more than one all term (only the first is evaluated)" : "",
+            invalid.length ? "unrecognised term(s): " + invalid.slice(0,5).join(", ") : ""].filter(Boolean).join("; ")
+            + ". Receivers may permerror and reject the mail.",
+          "Keep one valid mechanism list ending in a single -all.");
+    }
     if (hasMail && !dkim.length)
       add("email","high",18,dkimRevoked.length?`DKIM key is revoked (empty p=) on selector(s) ${dkimRevoked.join(", ")}`:(dkimTesting.length?`DKIM is in testing mode (t=y) on selector(s) ${dkimTesting.join(", ")}: receivers ignore failures`:"No DKIM key found on common selectors"),"Enable DKIM in your mail provider and publish its selector record.",
           `google._domainkey.${domain}. 3600 IN TXT "v=DKIM1; k=rsa; p=<public-key-from-provider>"`);
@@ -566,9 +585,9 @@ $("form").onsubmit = async e => {
        ${f.rec?`<div class="fixrec">${esc(f.rec)}</div>`:""}</div>`).join("")
       : `<p class="allgood">[✓] No DNS or email issues found. This domain is healthy.</p>`;
     const shareBtn = $("shareBtn");
-    shareBtn.textContent = "[ copy share text ]";
+    shareBtn.textContent = "[ copy share link ]";
     shareBtn.onclick = async () => {
-      const text = `${domain} scored ${score}/100 (Grade ${grade}) on NetDoctor v3 by Muhammad Naseer. DNS ${cats.dns}, Email ${cats.email}. Check your domain: https://solohackerzorg.github.io/netdoctor/`;
+      const text = `${domain} scored ${score}/100 (Grade ${grade}) on NetDoctor by Muhammad Naseer. DNS ${cats.dns}, Email ${cats.email}. See the report: https://solohackerzorg.github.io/netdoctor/?domain=${encodeURIComponent(domain)}`;
       try { await navigator.clipboard.writeText(text); shareBtn.textContent = "[ copied ✓ ]"; }
       catch(e) { shareBtn.textContent = text; }
     };
@@ -578,9 +597,25 @@ $("form").onsubmit = async e => {
     logLine(`<span class="bad">[✗]</span> <span class="dim">[error]</span> ${esc(err.message)}`);
     $("status").textContent = "check failed: " + err.message;
   } finally {
+    scanning = false;
+    document.querySelectorAll(".try").forEach(b => b.disabled = false);
     $("go").disabled = false; $("go").textContent = "RUN ▸";
   }
 };
+
+// Shareable deep links: ?domain=example.com prefills and runs the scan,
+// so badge links and shared reports land on that domain's results.
+(function initFromQuery(){
+  const wanted = new URLSearchParams(location.search).get("domain");
+  if (!wanted) return;
+  const domain = cleanDomain(wanted);
+  if (!domain) {
+    $("status").textContent = "that share link has an invalid domain; enter one above, e.g. example.com";
+    return;
+  }
+  $("domain").value = domain;
+  $("form").requestSubmit();
+})();
 
 </script>
 </body>

@@ -1,5 +1,35 @@
 # Changelog
 
+## 3.1.0 - 2026-12-31
+
+Shareable demo links plus hostile-domain hardening:
+
+- Shareable demo links: the live demo now honours
+  `?domain=example.com` (prefill, validate, auto-run), updates the
+  address bar to the shareable link after every scan, and the copy
+  button shares that exact report link. Score badge Markdown already
+  linked to `?domain=<domain>`; those links now land on the domain's
+  report instead of a blank form.
+- Terminal escape injection fixed: DNS TXT values, the Server header,
+  TLS issuer/SANs, subdomain targets, finding text and bulk/attack-map
+  output are stripped of control characters and bidi overrides before
+  printing, so a hostile domain cannot spoof or corrupt the report of
+  whoever scans it. PDF and SVG output strip them too.
+- Bulk CSV formula injection fixed: domain and error cells starting
+  with `=`, `+`, `-` or `@` are prefixed so spreadsheets treat them as
+  text, never as formulas.
+- Redirects to private, loopback, link-local (cloud metadata),
+  reserved, local-name or credential-carrying URLs are refused instead
+  of followed, including inet_aton forms like `2130706433` and
+  IPv4-mapped IPv6. The domain you type stays your choice; see
+  SECURITY.md for the exact boundary.
+- SPF false-clean fixed: the first `all` term wins (receivers stop at
+  the first match), so `v=spf1 +all -all` is critical, not clean.
+  Multiple `all` terms and unrecognised mechanisms are flagged invalid
+  in the CLI and the demo.
+- Demo: the try buttons and form cannot start a second scan while one
+  is running.
+
 ## 3.0.0 - 2026-12-30
 
 Phase 3 product features, still zero dependencies:

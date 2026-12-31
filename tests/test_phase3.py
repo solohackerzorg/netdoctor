@@ -255,3 +255,53 @@ def test_cli_bulk_file_with_only_invalid_domains(capsys, tmp_path):
     assert main(["--bulk", str(bulk), "--no-color"]) == 1
     out = capsys.readouterr().out
     assert "ERROR" in out
+
+
+# --- 3.1.0: hostile-domain hardening ---------------------------------------
+
+def test_bulk_csv_neutralises_spreadsheet_formulas():
+    import csv as csv_mod
+    import io as io_mod
+    reports = [{"domain": "=2+2", "error": "=cmd|' /C calc'!A0"},
+               {"domain": "+SUM(A1:A9)", "error": "@import"},
+               {"domain": "-2+3", "error": "\t=HYPERLINK(\"https://evil.example\")"},
+               {"domain": "example.com", "error": "plain failure"}]
+    rows = list(csv_mod.reader(io_mod.StringIO(bulk_csv(reports))))
+    for row in rows[1:]:
+        for cell in (row[0], row[-1]):
+            assert not cell.lstrip(" \t\r\n")[:1] in ("=", "+", "-", "@"), row
+    assert rows[1][0] == "'=2+2" and rows[4][0] == "example.com"
+
+
+def test_render_bulk_and_attack_map_strip_terminal_escapes():
+    reports = [{"domain": "evil.example\x1b[2J", "error": "boom\nFAKE\x07"}]
+    table = render_bulk(reports)
+    assert "\x1b" not in table and "\x07" not in table and "\nFAKE" not in table
+    report = make_report()
+    report["dns"]["subdomains"] = [
+        {"host": "old.example.com", "a": [], "cname": ["dead\x1b[31m.example."]}]
+    text = render_attack_map_text(attack_surface(report))
+    assert "\x1b" not in text
+
+
+def test_pdf_strips_control_characters():
+    report = make_report()
+    report["findings"] = [{"id": "x", "category": "dns", "severity": "low",
+                           "points": 1, "title": "Bad\x1b[2J title\x07",
+                           "fix": "Fix\x00 it", "fix_record": None}]
+    data = pdf_report(report)
+    assert b"\x1b" not in data and b"\x07" not in data and b"\x00" not in data
+
+
+def test_demo_shareable_domain_links_and_badge_target():
+    from pathlib import Path
+    demo = (Path(__file__).parent.parent / "docs" / "index.html").read_text(
+        encoding="utf-8")
+    # Badge Markdown links to ?domain=<domain>; the demo must honour it:
+    # read the query string, validate, prefill and auto-run.
+    assert "?domain=example.com" in badge_markdown("example.com", "badge.svg")
+    assert 'URLSearchParams(location.search).get("domain")' in demo
+    assert "cleanDomain(wanted)" in demo
+    assert '$("domain").value = domain' in demo
+    assert "requestSubmit()" in demo
+    assert "?domain=${encodeURIComponent(domain)}" in demo  # share link
