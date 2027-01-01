@@ -24,9 +24,9 @@ A website can look fine in a browser while its email is spoofable, its certifica
 ## What it checks
 
 - **DNS category** A, AAAA, MX, TXT, NS, CNAME and CAA records over DNS-over-HTTPS, DNSSEC (DS record and AD flag), common subdomain discovery, dangling CNAME detection (subdomain takeover risk; wildcard DNS is detected so it cannot fake subdomains), and a Spamhaus ZEN blacklist check on the domain's apex and MX host IPv4 addresses (a refused Spamhaus query is reported as unknown, never as clean; private/reserved IPs are skipped). Failed DNS lookups are reported as unknown, never as missing records, and internationalised domains such as `münchen.de` are checked in punycode form
-- **Email category** SPF with strength, 10-lookup-limit and multiple-record permerror analysis, DKIM discovery across common selectors (google, default, selector1/2, k1, mail and more, including revoked and testing-mode `t=y` keys), DMARC policy strength and multiple-record detection, BIMI, MTA-STS (TXT record plus the HTTPS policy file, including testing/none mode), TLS-RPT, null MX (`0 .`) handling, and anti-spoofing records for domains with no MX
+- **Email category** SPF with strength, 10-lookup-limit, malformed-term and multiple-record permerror analysis, DKIM discovery across common selectors (google, default, selector1/2, k1, mail and more, including revoked and testing-mode `t=y` keys) plus your own custom selectors with repeatable `--dkim-selector NAME`, DMARC validation (a record receivers would ignore, like `p=rejectt` or `pct=abc`, is flagged invalid instead of scoring clean), BIMI, MTA-STS (TXT record plus the HTTPS policy file, including testing/none mode), TLS-RPT, null MX (`0 .`) handling, and anti-spoofing records for domains with no MX. Presence alone is not enough: an iodef-only CAA record, a BIMI record without an HTTPS logo, a TLS-RPT record without `rua=` and an MTA-STS TXT without `id=` are all flagged
 - **TLS category** protocol version, cipher and weak-cipher detection, issuer, SAN coverage, certificate dates and days left with early warnings. If verification fails (expired, self-signed or wrong hostname), the certificate is still read and the exact problem, expiry and SANs are reported instead of a generic failure
-- **Headers category** HSTS strength, Content-Security-Policy including script unsafe-inline/unsafe-eval and frame-ancestors (which counts instead of X-Frame-Options), HTTPS-to-HTTP redirect downgrades and redirect loops, X-Frame-Options, X-Content-Type-Options, Referrer-Policy, Permissions-Policy, redirect chain, HTTP to HTTPS redirect, response time, and server/CDN/technology fingerprinting
+- **Headers category** HSTS strength (only counted on HTTPS, where browsers honour it), Content-Security-Policy including script unsafe-inline/unsafe-eval, wildcard script sources, script-src-elem and frame-ancestors (which counts instead of X-Frame-Options), HTTPS-to-HTTP redirect downgrades and redirect loops, X-Frame-Options, X-Content-Type-Options, Referrer-Policy, Permissions-Policy, redirect chain, HTTP to HTTPS redirect, response time, and server/CDN/technology fingerprinting. A header that is present but has an invalid value browsers ignore is flagged, not counted as protection
 - **Certificate Transparency** certificate and hostname counts from public CT logs (crt.sh)
 - **Fix generator** findings carry the exact record or header to paste, for example the DMARC TXT, CAA record or HSTS header
 - **Email header analyzer** paste raw headers from a received email and get SPF/DKIM/DMARC results, From/Return-Path alignment and hop count
@@ -51,6 +51,7 @@ Options:
 python -m netdoctor example.com --json              # machine-readable report
 python -m netdoctor example.com --fast              # skip subdomains, CT log, blacklist
 python -m netdoctor example.com --no-color          # plain output for logs
+python -m netdoctor example.com --dkim-selector acme2026   # custom DKIM selector (repeatable)
 python -m netdoctor --email-headers headers.txt     # analyze raw email headers
 python -m netdoctor                                 # interactive prompt
 ```
@@ -143,7 +144,7 @@ It works on networks where plain UDP DNS is blocked or filtered, including many 
 The browser demo scores the DNS and Email categories. The CLI adds TLS and Headers, so its score is the complete one.
 
 **DKIM says no selector found, but my provider signs mail. Why?**
-NetDoctor probes common selector names. A custom selector will not be found; check your provider's DKIM settings for the exact selector and verify that record manually.
+NetDoctor probes common selector names. If your provider uses a custom selector, pass it with `--dkim-selector NAME` (repeatable), using the exact selector from your provider's DKIM settings. The browser demo probes common selectors only.
 
 **Can I check a domain I do not own?**
 The checks only read public information, but be respectful: check your own domains, client domains with permission, and public examples.

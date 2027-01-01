@@ -25,7 +25,9 @@ def make_report(score_findings=True):
         "dmarc_records": ["v=DMARC1; p=reject"], "dmarc_policy": "reject",
         "dkim": [{"selector": "google", "record": "v=DKIM1; p=AAAA",
                   "revoked": False, "testing": False}],
-        "bimi": "v=BIMI1", "mta_sts": "v=STSv1", "tls_rpt": "v=TLSRPTv1",
+        "bimi": "v=BIMI1; l=https://example.com/logo.svg",
+        "mta_sts": "v=STSv1; id=1",
+        "tls_rpt": "v=TLSRPTv1; rua=mailto:tlsrpt@example.com",
         "caa": ['0 issue "letsencrypt.org"'], "has_mail": True,
         "null_mx": False, "wildcard": False,
         "dnssec": {"ds": ["1 13 2 ABC"], "ad_flag": True,
@@ -305,3 +307,79 @@ def test_demo_shareable_domain_links_and_badge_target():
     assert '$("domain").value = domain' in demo
     assert "requestSubmit()" in demo
     assert "?domain=${encodeURIComponent(domain)}" in demo  # share link
+
+
+# --- 3.2.0 ------------------------------------------------------------------
+
+def test_parse_domain_list_bom_header_and_normalised_dupes():
+    text = "\ufeffdomain,score\nexample.com,90\nwww.example.com,80\nexample.com.,70\nother.org\n"
+    assert parse_domain_list(text) == ["example.com", "other.org"]
+    assert parse_domain_list("hostname\nexample.com\n") == ["example.com"]
+
+
+def test_load_history_skips_corrupt_types(tmp_path):
+    path = tmp_path / "history.jsonl"
+    good = {"ts": "t", "domain": "example.com", "score": 90, "grade": "A",
+            "categories": {"dns": 90}, "finding_ids": ["x"], "verified": False}
+    bad_rows = [
+        {"domain": "a.example", "score": "90", "grade": "A",
+         "categories": {"dns": "high"}, "finding_ids": "xyz"},
+        {"domain": 42, "score": 10, "grade": "F", "categories": {},
+         "finding_ids": []},
+        {"domain": "b.example", "score": 10, "grade": "F",
+         "categories": {"dns": 10}, "finding_ids": "not-a-list"},
+    ]
+    path.write_text("\n".join(json.dumps(r) for r in [good] + bad_rows) + "\n",
+                    encoding="utf-8")
+    rows = load_history(str(path))
+    assert rows == [good]
+    diff = diff_snapshots(rows[0], dict(good, score=80, finding_ids=[]))
+    assert diff["score_delta"] == -10 and diff["resolved_findings"] == ["x"]
+
+
+def test_pdf_lines_fit_page_width():
+    import re as re_mod
+    report = make_report()
+    report["findings"] = [
+        {"id": "x", "category": "dns", "severity": "high", "points": 10,
+         "title": " ".join(["word"] * 60), "fix": " ".join(["fix"] * 80),
+         "fix_record": " ".join(["record"] * 40)}]
+    data = pdf_report(report, brand=" ".join(["Brand"] * 20))
+    lines = re_mod.findall(rb"\((.*)\) Tj", data)
+    # 11pt body wraps at 75 chars; the 9pt footer may reach ~92,
+    # which still fits 483pt at that size. Nothing may exceed it.
+    assert lines and max(len(line) for line in lines) <= 92
+
+
+def test_attack_map_svg_labels_clamped_inside_viewbox():
+    import re as re_mod
+    nodes = [{"id": "domain:example.com", "label": "example.com",
+              "kind": "domain", "risk": "info"}]
+    for i in range(8):
+        label = f"very-long-hostname-{i}.some-provider.example.net"
+        nodes.append({"id": f"sub:{label}", "label": label,
+                      "kind": "subdomain", "risk": "info"})
+    amap = {"domain": "example.com", "nodes": nodes, "edges": [],
+            "node_count": len(nodes), "edge_count": 0, "high_risk": []}
+    svg = attack_map_svg(amap)
+    size = float(re_mod.search(r'viewBox="0 0 ([\d.]+) ', svg).group(1))
+    for x, text in re_mod.findall(r'<text x="([\d.]+)" y="[\d.]+"[^>]*>([^<]+)</text>', svg):
+        half = len(text) * 3.6
+        assert float(x) - half >= -1 and float(x) + half <= size + 1, (x, text)
+
+
+def test_demo_320_parity_and_seo():
+    from pathlib import Path
+    demo = (Path(__file__).parent.parent / "docs" / "index.html").read_text(
+        encoding="utf-8")
+    assert "v3.2" in demo
+    assert '"softwareVersion": "3.2.0"' in demo
+    assert "FAQPage" in demo
+    assert "j.Status !== 0 && j.Status !== 3" in demo  # SERVFAIL is unknown
+    assert "100.64" in demo or "p[0]===100" in demo  # CGNAT not public
+    assert "dmarc-invalid" in demo or "DMARC record is invalid" in demo
+    assert "AbortController" in demo  # timeout fallback for older browsers
+    assert ".toggle" not in demo  # dead CSS removed
+    sitemap = (Path(__file__).parent.parent / "docs" / "sitemap.xml").read_text(
+        encoding="utf-8")
+    assert "<lastmod>" in sitemap

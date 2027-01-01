@@ -527,3 +527,190 @@ def test_render_strips_terminal_escapes_from_remote_strings():
         assert "FAKE REPORT\nScore" not in text
         if not color:
             assert "\x1b" not in text
+
+
+# --- 3.2.0: invalid policies must not score clean --------------------------
+
+def test_invalid_dmarc_is_flagged_not_clean():
+    from netdoctor.checks import dmarc_analysis
+    for bad in ("v=DMARC1; p=rejectt", "v=DMARC1; rua=mailto:a@example.com",
+                "v=DMARC1; p=reject; pct=abc", "v=DMARC1; p=reject; pct=101",
+                "v=DMARC1; p=reject; p=none", "v=DMARC1; p=reject; adkim=x",
+                "v=DMARC1; p=reject; rua=not-a-uri", "v=DMARC1; p=reject; sp=banana"):
+        info = dmarc_analysis(bad)
+        assert info["present"] and not info["valid"] and info["problems"], bad
+    good = dmarc_analysis("v=DMARC1; p=reject; sp=quarantine; pct=50; "
+                          "adkim=s; aspf=r; rua=mailto:dmarc@example.com")
+    assert good["valid"] and good["policy"] == "reject"
+    dns, tls, http = healthy_inputs()
+    dns["dmarc"] = "v=DMARC1; p=rejectt"
+    dns["dmarc_records"] = [dns["dmarc"]]
+    dns["dmarc_policy"] = None
+    ids = {f["id"] for f in score_report("example.com", dns, tls, http)["findings"]}
+    assert "dmarc-invalid" in ids and "no-dmarc" not in ids
+
+
+def test_invalid_security_header_values_flagged():
+    dns, tls, http = healthy_inputs()
+    headers = dict(http["headers"],
+                   **{"x-frame-options": "banana",
+                      "x-content-type-options": "banana",
+                      "referrer-policy": "banana",
+                      "permissions-policy": "banana",
+                      "content-security-policy": "banana"})
+    ids = {f["id"] for f in score_report(
+        "example.com", dns, tls, dict(http, headers=headers))["findings"]}
+    assert "header-invalid" in ids
+    # CSP wildcard script sources and script-src-elem unsafe-inline
+    for csp in ("script-src *", "default-src *",
+                "script-src-elem 'unsafe-inline'", "default-src 'self'; script-src-elem *"):
+        headers = dict(http["headers"], **{"content-security-policy": csp})
+        ids = {f["id"] for f in score_report(
+            "example.com", dns, tls, dict(http, headers=headers))["findings"]}
+        assert ids & {"csp-wildcard", "csp-unsafe"}, csp
+    # HSTS on a plain-HTTP final URL is ignored by browsers: not clean.
+    http_http = dict(http, final_url="http://example.com/")
+    ids = {f["id"] for f in score_report("example.com", dns, tls, http_http)["findings"]}
+    assert "header-strict-transport-security" in ids
+    assert "hsts-short" not in ids
+
+
+def test_doh_error_status_is_unknown_not_missing():
+    import io, json
+    from netdoctor.checks import doh_raw
+
+    class Resp(io.BytesIO):
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+    def opener_for(payload):
+        return lambda req, timeout=0: Resp(json.dumps(payload).encode())
+    for status in (2, 5):
+        with pytest.raises(Exception):
+            doh_raw("example.com", "TXT", opener=opener_for({"Status": status}))
+    # NXDOMAIN (3) and NOERROR (0) are legitimate empty answers.
+    assert doh_raw("nope.example", "TXT",
+                   opener=opener_for({"Status": 3}))["Status"] == 3
+    assert doh_raw("example.com", "TXT",
+                   opener=opener_for({"Status": 0, "Answer": []}))["Status"] == 0
+
+
+def test_spf_malformed_terms_and_redirect_all_conflict():
+    for bad in ("v=spf1 all:foo -all", "v=spf1 include: -all",
+                "v=spf1 a:bad_domain! -all", "v=spf1 ip4:999.1.1.1 -all",
+                "v=spf1 ip6:1.2.3.4 -all", "v=spf1 redirect=other.example -all"):
+        info = spf_analysis(bad)
+        assert info["invalid_terms"] or info.get("redirect_with_all"), bad
+    dns, tls, http = healthy_inputs()
+    dns["spf"] = "v=spf1 redirect=other.example -all"
+    dns["spf_info"] = spf_analysis(dns["spf"])
+    ids = {f["id"] for f in score_report("example.com", dns, tls, http)["findings"]}
+    assert "spf-invalid" in ids
+    ok = spf_analysis("v=spf1 a mx include:_spf.google.com ip4:93.184.216.0/24 -all")
+    assert ok["invalid_terms"] == [] and not ok.get("redirect_with_all")
+
+
+def test_presence_only_policies_validated():
+    dns, tls, http = healthy_inputs()
+    dns["caa"] = ['0 iodef "mailto:security@example.com"']
+    dns["bimi"] = "v=BIMI1; l=notaurl"
+    dns["tls_rpt"] = "v=TLSRPTv1"
+    dns["mta_sts"] = "v=STSv1"
+    ids = {f["id"] for f in score_report("example.com", dns, tls, http)["findings"]}
+    assert {"caa-no-issue", "bimi-invalid", "tls-rpt-invalid",
+            "mta-sts-invalid"} <= ids
+    assert not ({"no-caa", "no-bimi", "no-tls-rpt", "no-mta-sts"} & ids)
+
+
+def test_email_header_result_boundary_and_dkim_domain():
+    raw = ("From: a@example.com\nReturn-Path: <b@example.com>\n"
+           "Authentication-Results: mx; spf=passing; "
+           "dkim=pass header.d=example.com; dmarc=pass\n")
+    r = analyze_email_headers(raw)
+    assert r["spf"] is None  # "passing" is not "pass"
+    assert r["dkim"] == "pass" and r["dkim_domain"] == "example.com"
+    assert r["dkim_aligned"]
+
+
+def test_mx_lookup_failure_skips_no_mail_antispoof():
+    dns, tls, http = healthy_inputs()
+    dns = dict(dns, has_mail=False, spf=None, dmarc=None, dmarc_policy=None,
+               errors={"MX": "DoH down"})
+    ids = {f["id"] for f in score_report("example.com", dns, tls, http)["findings"]}
+    assert "no-mail-antispoof" not in ids
+
+
+def test_mta_sts_policy_fetch_failure_is_unknown():
+    dns, tls, http = healthy_inputs()
+    extra = {"mta_sts_policy": {"url": "https://mta-sts.example.com/.well-known/mta-sts.txt",
+                                "status": None, "mode": None, "ok": False,
+                                "error": "timed out"}}
+    ids = {f["id"] for f in score_report("example.com", dns, tls, http, extra)["findings"]}
+    assert "mta-sts-policy" not in ids
+    extra["mta_sts_policy"] = {"url": extra["mta_sts_policy"]["url"], "status": 404,
+                               "mode": None, "ok": False}
+    ids = {f["id"] for f in score_report("example.com", dns, tls, http, extra)["findings"]}
+    assert "mta-sts-policy" in ids
+
+
+def test_cli_inapplicable_flags_are_errors(capsys):
+    for argv in (["example.com", "--csv", "out.csv"],
+                 ["one.example", "two.example", "--badge", "b.svg"],
+                 ["one.example", "two.example", "--map"],
+                 ["one.example", "two.example", "--map-file", "m.svg"],
+                 ["example.com", "--history-file", "h.jsonl"],
+                 ["example.com", "--brand", "Acme"],
+                 ["example.com", "--dkim-selector", "bad selector!"]):
+        with pytest.raises(SystemExit) as exc:
+            main(argv)
+        assert exc.value.code == 2, argv
+    # Duplicate domains dedupe to one scan: www + bare is a single
+    # domain, so the bulk-only --csv is an error again.
+    with pytest.raises(SystemExit) as exc:
+        main(["www.example.com", "example.com", "--csv", "out.csv"])
+    assert exc.value.code == 2
+
+
+def test_custom_dkim_selector_found_and_validated():
+    def q(d, t):
+        return {("example.com", "MX"): ["10 mail.example.com."],
+                ("example.com", "A"): ["1.2.3.4"],
+                ("example.com", "NS"): ["ns1.example.com."],
+                ("acme2026._domainkey.example.com", "TXT"):
+                    ["v=DKIM1; k=rsa; p=" + "B" * 64],
+                ("example.com", "TXT"): ["v=spf1 -all"],
+                ("_dmarc.example.com", "TXT"): ["v=DMARC1; p=reject"]}.get((d, t), [])
+    dns = dns_checks("example.com", query_fn=q, deep=False,
+                     dkim_selectors=["acme2026", "google", "acme2026"])
+    assert [d["selector"] for d in dns["dkim"]] == ["acme2026"]
+    _dns, tls, http = healthy_inputs()
+    ids = {f["id"] for f in score_report("example.com", dns, tls, http)["findings"]}
+    assert "no-dkim" not in ids
+    with pytest.raises(ValueError):
+        dns_checks("example.com", query_fn=q, deep=False,
+                   dkim_selectors=["bad selector!"])
+
+
+def test_aaaa_only_subdomain_and_cname_loop():
+    def q(d, t):
+        return {("www.example.com", "AAAA"): ["2606:2800::1"],
+                ("dev.example.com", "CNAME"): ["dev.example.com."],
+                ("api.example.com", "CNAME"): ["staging.example.com."],
+                ("staging.example.com", "CNAME"): ["api.example.com."]}.get((d, t), [])
+    dns = dns_checks("example.com", query_fn=q)
+    hosts = [s["host"] for s in dns["subdomains"]]
+    assert "www.example.com" in hosts
+    loop_hosts = {item["host"] for item in dns["cname_loops"]}
+    assert {"dev.example.com", "api.example.com"} <= loop_hosts
+    assert dns["dangling"] == []
+    _dns, tls, http = healthy_inputs()
+    ids = {f["id"] for f in score_report("example.com", dns, tls, http)["findings"]}
+    assert "cname-loop" in ids
+
+
+def test_render_unknown_certificate_dates():
+    dns, tls, http = healthy_inputs()
+    tls = dict(tls, expires=None, days_left=None, cipher_bits=None)
+    text = render(score_report("example.com", dns, tls, http), color=False)
+    assert "Expires  unknown" in text
+    assert "None days left" not in text and "(None bits)" not in text

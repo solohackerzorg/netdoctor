@@ -130,6 +130,8 @@ def attack_surface(report: dict) -> dict:
         if host:
             edge(root, node(f"mx:{host}", host, "mail"), "mail exchanger")
     dangling = {(d["host"], d["target"]) for d in dns.get("dangling", [])}
+    dangling |= {(d["host"], d["target"])
+                 for d in dns.get("cname_loops", [])}
     for sub in dns.get("subdomains", []):
         host = sub["host"]
         risk = "high" if any(h == host for h, _ in dangling) else "info"
@@ -140,7 +142,7 @@ def attack_surface(report: dict) -> dict:
             trisk = "high" if (host, t) in dangling else "info"
             edge(sid, node(f"cname:{t}", t, "cname-target", trisk),
                  "CNAME (dangling)" if trisk == "high" else "CNAME")
-        for ip in sub.get("a", []):
+        for ip in sub.get("a", []) + sub.get("aaaa", []):
             edge(sid, node(f"ip:{ip}", ip, "ip"), "resolves to")
     ct = ((report.get("extra") or {}).get("ct_log") or {})
     for name in ct.get("names", [])[:50]:
@@ -234,10 +236,18 @@ def attack_map_svg(amap: dict, width: int = 1100) -> str:
         radius = 26 if n["kind"] == "domain" else 10
         out.append(f'<circle cx="{x:.0f}" cy="{y:.0f}" r="{radius}" fill="{color}"/>')
         label = n["label"] if len(n["label"]) <= 34 else n["label"][:33] + "…"
-        out.append(f'<text x="{x:.0f}" y="{y + radius + 15:.0f}" fill="#cbd5e1" '
+        # Clamp label centres so edge labels stay inside the viewBox
+        # (12px monospace is about 7.2px per character).
+        half = len(label) * 3.6 + 4
+        label_x = min(max(x, half), size - half)
+        kind_half = len(n["kind"]) * 3.0 + 4
+        kind_x = min(max(x, kind_half), size - kind_half)
+        label_y = min(y + radius + 15, size - 18)
+        kind_y = min(y + radius + 29, size - 5)
+        out.append(f'<text x="{label_x:.0f}" y="{label_y:.0f}" fill="#cbd5e1" '
                    f'font-family="monospace" font-size="12" text-anchor="middle">'
                    f'{esc(label)}</text>')
-        out.append(f'<text x="{x:.0f}" y="{y + radius + 29:.0f}" fill="#64748b" '
+        out.append(f'<text x="{kind_x:.0f}" y="{kind_y:.0f}" fill="#64748b" '
                    f'font-family="monospace" font-size="10" text-anchor="middle">'
                    f'{esc(n["kind"])}</text>')
     out.append("</svg>")
@@ -297,6 +307,35 @@ def snapshot(report: dict) -> dict:
     }
 
 
+def _valid_history_row(row) -> bool:
+    """Schema-check a history row: corrupt types (a string score, a
+    string finding_ids) must be skipped like corrupt JSON, not crash
+    the diff arithmetic later."""
+    if not isinstance(row, dict):
+        return False
+    if not isinstance(row.get("domain"), str) or not row["domain"]:
+        return False
+    score = row.get("score")
+    if not isinstance(score, (int, float)) or isinstance(score, bool):
+        return False
+    if not isinstance(row.get("grade"), str):
+        return False
+    categories = row.get("categories")
+    if not isinstance(categories, dict) or not all(
+            isinstance(v, (int, float)) and not isinstance(v, bool)
+            for v in categories.values()):
+        return False
+    finding_ids = row.get("finding_ids")
+    if not isinstance(finding_ids, list) or not all(
+            isinstance(v, str) for v in finding_ids):
+        return False
+    if "ts" in row and not isinstance(row["ts"], str):
+        return False
+    if "verified" in row and not isinstance(row["verified"], bool):
+        return False
+    return True
+
+
 def load_history(path: str) -> list[dict]:
     try:
         with open(path, encoding="utf-8") as fh:
@@ -309,7 +348,7 @@ def load_history(path: str) -> list[dict]:
                     row = json.loads(line)
                 except json.JSONDecodeError:
                     continue  # a corrupt line must not lose the whole history
-                if isinstance(row, dict) and "domain" in row:
+                if _valid_history_row(row):
                     rows.append(row)
             return rows
     except FileNotFoundError:
@@ -331,12 +370,15 @@ def save_history(report: dict, path: str | None = None) -> dict:
 
 
 def diff_snapshots(old: dict, new: dict) -> dict:
-    old_ids, new_ids = set(old.get("finding_ids", [])), set(new.get("finding_ids", []))
+    def ids(row):
+        value = row.get("finding_ids")
+        return set(value) if isinstance(value, list) else set()
+    old_ids, new_ids = ids(old), ids(new)
     cats = {}
     for cat in CAT_LABELS:
         o = (old.get("categories") or {}).get(cat)
         n = (new.get("categories") or {}).get(cat)
-        if o is not None and n is not None and o != n:
+        if isinstance(o, (int, float)) and isinstance(n, (int, float)) and o != n:
             cats[cat] = {"from": o, "to": n, "delta": n - o}
     return {
         "domain": new["domain"], "previous_ts": old.get("ts"),
@@ -379,11 +421,20 @@ def parse_domain_list(text: str) -> list[str]:
     entries are kept as-is so the bulk run can report them as errors
     instead of silently dropping a domain the user asked about."""
     out, seen = [], set()
-    for raw in (text or "").splitlines():
-        value = raw.strip().split(",")[0].strip().strip('"').strip()
+    # Excel CSV exports start with a UTF-8 BOM; without stripping it
+    # the first domain is "invalid" for no visible reason.
+    text = (text or "").lstrip("\ufeff")
+    for raw in text.splitlines():
+        value = raw.strip().lstrip("\ufeff").split(",")[0].strip().strip('"').strip()
         if not value or value.startswith("#"):
             continue
-        key = value.lower()
+        if not out and value.lower() in ("domain", "hostname", "host",
+                                         "url", "site"):
+            continue  # CSV header row, not a domain to scan
+        try:
+            key = normalize_domain(value)
+        except ValueError:
+            key = value.lower()
         if key not in seen:
             seen.add(key)
             out.append(value)
@@ -498,14 +549,19 @@ def pdf_report(report: dict, brand: str = "NetDoctor",
     body: list[tuple[str, int, bool, tuple]] = []
     dark, grey = (0.06, 0.09, 0.16), (0.39, 0.45, 0.55)
 
-    def add(text, size=11, bold=False, color=dark, width=92):
+    def add(text, size=11, bold=False, color=dark, width=None):
+        # 483pt of text width (595pt page, 56pt margins); Helvetica
+        # averages roughly 0.55em per character, so wrap by font size
+        # instead of one width for title and body alike.
+        if width is None:
+            width = max(20, int(483 / (size * 0.58)))
         for line in _wrap(text, width):
             body.append((line, size, bold, color))
 
     def gap(points=8):
         body.append(("", points, False, dark))
 
-    add(f"{brand} domain health report", 20, True, (r, g, b), 60)
+    add(f"{brand} domain health report", 20, True, (r, g, b))
     add(f"Domain: {report['domain']}", 13, True)
     verified_text = ("verified (DNS TXT)" if ownership.get("verified")
                      else "not verified")
@@ -529,7 +585,7 @@ def pdf_report(report: dict, brand: str = "NetDoctor",
             f"{f['title']}", 11, True)
         add(f"   Fix: {f['fix']}", 11)
         if f.get("fix_record"):
-            add(f"   Copy-paste: {f['fix_record']}", 10, False, (r, g, b), 88)
+            add(f"   Copy-paste: {f['fix_record']}", 10, False, (r, g, b))
         gap(5)
     gap(8)
     add("Attack surface summary", 14, True, (r, g, b))

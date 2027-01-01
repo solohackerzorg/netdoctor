@@ -1,5 +1,48 @@
 # Changelog
 
+## 3.2.0 - 2027-01-02
+
+Custom DKIM selectors, plus invalid policies no longer score clean:
+
+- New: repeatable `--dkim-selector NAME` checks your mail provider's
+  custom DKIM selector alongside the common ones, so a domain signing
+  with a non-common selector no longer gets a false "no DKIM" finding.
+  Invalid selector names are a clean usage error.
+- Invalid DMARC records (`p=rejectt`, missing `p=`, `pct=abc`,
+  duplicate tags, bad `rua=`/`adkim=`/`aspf=`) are flagged high in the
+  CLI and demo instead of scoring as a healthy policy.
+- Present-but-invalid security headers (`X-Frame-Options: banana` and
+  friends) are flagged; CSP wildcard script sources and
+  `script-src-elem 'unsafe-inline'` are caught; HSTS only counts on an
+  HTTPS final URL, where browsers honour it.
+- A DNS-over-HTTPS error status (SERVFAIL/REFUSED) is now treated as
+  a failed lookup (unknown), not as a missing record, in the CLI and
+  demo. NXDOMAIN stays a legitimate empty answer.
+- Malformed SPF terms (`all:foo`, empty `include:`, bad domains,
+  wrong-family `ip4:`/`ip6:` values) and `redirect=` combined with an
+  `all` term are flagged; the demo gained the SPF lookup-limit and IP
+  validity checks the CLI already had.
+- Presence-only policies are content-checked: iodef-only CAA, BIMI
+  without an HTTPS logo, TLS-RPT without `rua=`, MTA-STS TXT without
+  `id=`. An MTA-STS policy fetch that fails on the network is unknown,
+  not invalid, and an MX lookup failure no longer triggers the
+  no-mail anti-spoofing finding.
+- Email header analyzer: `spf=passing` no longer reads as `pass`, and
+  the DKIM signing domain (`header.d=`) is extracted with alignment.
+- CLI: inapplicable flag combinations (`--csv` on a single domain,
+  `--badge`/`--map` in bulk, `--brand` without `--pdf`,
+  `--history-file` alone) are usage errors instead of silent no-ops;
+  duplicate domains are scanned once. Bulk lists strip a UTF-8 BOM,
+  skip a CSV header row and dedupe `www.`/trailing-dot forms.
+  Corrupt history rows are skipped instead of crashing the diff.
+- Deep scan sees AAAA-only subdomains and flags CNAME self/chain
+  loops. Certificate dates that could not be read render as unknown.
+- Demo: blacklist checks skip CGNAT/benchmarking/documentation IPs
+  like the CLI, DKIM testing-mode selectors show in the tile, findings
+  are severity-sorted, clipboard failure keeps the button readable,
+  reduced-motion is honoured, older browsers get a timeout fallback,
+  and the page gained an FAQ section with FAQPage schema.
+
 ## 3.1.0 - 2026-12-31
 
 Shareable demo links plus hostile-domain hardening:

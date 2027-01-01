@@ -8,7 +8,8 @@ import os
 import sys
 
 from . import __version__
-from .checks import SECURITY_HEADERS, analyze_email_headers, diagnose, normalize_domain
+from .checks import (SECURITY_HEADERS, analyze_email_headers, diagnose,
+                     normalize_domain, validate_dkim_selector)
 from .phase3 import (attach_ownership, attack_map_svg, attack_surface,
                      badge_markdown, badge_svg, bulk_csv, bulk_scan,
                      check_ownership, default_history_path, load_history,
@@ -61,7 +62,8 @@ def render(report: dict, color: bool = True) -> str:
     if dns.get("subdomains"):
         out.append(paint("Subdomains found (common names)", "info", color))
         for s in dns["subdomains"]:
-            target = ", ".join(safe_text(t) for t in (s["cname"] or s["a"]))
+            target = ", ".join(safe_text(t) for t in
+                               (s["cname"] or s["a"] or s.get("aaaa") or []))
             out.append(f"  {safe_text(s['host'])} -> {target}")
     out.append("")
     out.append(paint("Email security", "info", color))
@@ -82,7 +84,12 @@ def render(report: dict, color: bool = True) -> str:
     if testing_dkim:
         dkim_text += " (testing t=y: " + ", ".join(safe_text(d["selector"]) for d in testing_dkim) + ")"
     out.append(f"  {mark(valid_dkim)} DKIM {dkim_text}")
-    out.append(f"  {mark(dns['dmarc'])} DMARC {dns['dmarc_policy'] or ('found' if dns['dmarc'] else 'missing')}")
+    dmarc_info = dns.get("dmarc_info") or {}
+    if dns["dmarc"] and dmarc_info and not dmarc_info.get("valid"):
+        dmarc_text = "invalid (" + "; ".join(dmarc_info.get("problems", [])) + ")"
+        out.append(f"  {mark(False)} DMARC {safe_text(dmarc_text)}")
+    else:
+        out.append(f"  {mark(dns['dmarc'])} DMARC {dns['dmarc_policy'] or ('found' if dns['dmarc'] else 'missing')}")
     out.append(f"  {mark(dns.get('mta_sts'))} MTA-STS · {mark(dns.get('tls_rpt'))} TLS-RPT"
                f" · {mark(dns.get('bimi'))} BIMI")
     tls = report["tls"]
@@ -93,10 +100,15 @@ def render(report: dict, color: bool = True) -> str:
         # (expired, self-signed, wrong host) is visible, not a generic fail.
         if tls.get("verified") is False:
             out.append(paint(f"  Verification FAILED: {safe_text(tls['error'])}", "bad", color))
-        out.append(f"  Protocol {safe_text(tls['protocol'])} · Cipher {safe_text(tls['cipher'])} ({tls.get('cipher_bits')} bits)")
+        bits = tls.get("cipher_bits")
+        out.append(f"  Protocol {safe_text(tls['protocol'])} · Cipher {safe_text(tls['cipher'])}"
+                   + (f" ({bits} bits)" if bits else ""))
         out.append(f"  Issuer   {safe_text(tls['issuer'])}")
         out.append(f"  SAN      {', '.join(safe_text(x) for x in tls.get('san', [])[:5]) or 'none'}")
-        out.append(f"  Expires  {tls['expires']} ({tls['days_left']} days left)")
+        if tls.get("expires") and tls.get("days_left") is not None:
+            out.append(f"  Expires  {tls['expires']} ({tls['days_left']} days left)")
+        else:
+            out.append("  Expires  unknown (certificate dates could not be read)")
     else:
         out.append(paint(f"  Failed: {safe_text(tls['error'])}", "bad", color))
     http = report["http"]
@@ -178,6 +190,10 @@ def main(argv=None) -> int:
     parser.add_argument("--email-headers", metavar="FILE",
                         help="analyze raw email headers from FILE ('-' for stdin) and exit")
     parser.add_argument("--timeout", type=float, default=8.0, help="per-check timeout seconds")
+    parser.add_argument("--dkim-selector", action="append", default=[],
+                        metavar="NAME",
+                        help="also check this custom DKIM selector "
+                             "(repeatable), e.g. --dkim-selector acme2026")
     parser.add_argument("--version", action="version", version=f"NetDoctor {__version__}")
     phase3 = parser.add_argument_group("Phase 3")
     phase3.add_argument("--bulk", metavar="FILE",
@@ -189,10 +205,12 @@ def main(argv=None) -> int:
     phase3.add_argument("--pdf", metavar="FILE",
                         help="write a PDF report (single domain; in bulk mode "
                              "FILE is a directory, one PDF per domain)")
-    phase3.add_argument("--brand", default="NetDoctor",
-                        help="white-label brand name for the PDF report")
-    phase3.add_argument("--brand-color", default="#0f766e",
-                        help="white-label brand colour for the PDF, e.g. #0f766e")
+    phase3.add_argument("--brand", default=None,
+                        help="white-label brand name for the PDF report "
+                             "(default NetDoctor)")
+    phase3.add_argument("--brand-color", default=None,
+                        help="white-label brand colour for the PDF, "
+                             "e.g. #0f766e (default #0f766e)")
     phase3.add_argument("--badge", metavar="FILE",
                         help="write a score badge SVG and print Markdown to embed it")
     phase3.add_argument("--map", action="store_true",
@@ -224,6 +242,33 @@ def main(argv=None) -> int:
         parser.error("--workers must be between 1 and 8")
     if not 0 <= args.fail_under <= 100:
         parser.error("--fail-under must be between 0 and 100")
+    for selector in args.dkim_selector:
+        try:
+            validate_dkim_selector(selector)
+        except ValueError as exc:
+            parser.error(str(exc))
+    # Flags that cannot apply to the chosen mode must fail loudly:
+    # silently ignoring --csv/--badge/--brand leaves the user believing
+    # a file exists when nothing was written.
+    if args.history_file and not (args.save_history or args.show_history):
+        parser.error("--history-file needs --save-history or --show-history")
+    if (args.brand or args.brand_color) and not args.pdf:
+        parser.error("--brand/--brand-color need --pdf")
+    args.brand = args.brand or "NetDoctor"
+    args.brand_color = args.brand_color or "#0f766e"
+    if args.email_headers or args.show_history:
+        stray = [flag for flag, used in (
+            ("--csv", args.csv), ("--pdf", args.pdf),
+            ("--badge", args.badge), ("--map", args.map),
+            ("--map-file", args.map_file), ("--bulk", args.bulk),
+            ("--save-history", args.save_history),
+            ("--dkim-selector", args.dkim_selector),
+            ("--verify-token", args.verify_token),
+            ("--verify-check", args.verify_check is not None)) if used]
+        if stray:
+            parser.error(", ".join(stray) + " cannot be used with "
+                         + ("--email-headers" if args.email_headers
+                            else "--show-history"))
     if args.email_headers:
         if args.email_headers == "-":
             text = sys.stdin.read()
@@ -282,6 +327,29 @@ def main(argv=None) -> int:
             print("\nCancelled.")
             return 2
 
+    # Dedupe by normalised form: example.com, www.example.com and
+    # example.com. are one scan, not three (and one history row).
+    deduped, seen_keys = [], set()
+    for raw_domain in domains:
+        try:
+            key = normalize_domain(raw_domain)
+        except ValueError:
+            key = raw_domain.strip().lower()
+        if key not in seen_keys:
+            seen_keys.add(key)
+            deduped.append(raw_domain)
+    domains = deduped
+    is_bulk = bool(args.bulk) or len(domains) > 1
+    if args.csv and not is_bulk:
+        parser.error("--csv needs a bulk scan (several domains or --bulk FILE)")
+    if is_bulk and (args.badge or args.map or args.map_file):
+        parser.error("--badge/--map/--map-file are single-domain options; "
+                     "run them for one domain at a time")
+    if (args.verify_token or args.verify_check is not None) and (
+            args.csv or args.pdf or args.badge or args.map or args.map_file
+            or args.save_history or args.dkim_selector):
+        parser.error("ownership commands do not scan; drop the scan-only flags")
+
     if args.verify_token or args.verify_check is not None:
         if len(domains) != 1:
             parser.error("ownership commands take exactly one domain")
@@ -318,7 +386,8 @@ def main(argv=None) -> int:
         return 0 if result["verified"] else 1
 
     def scan(domain: str) -> dict:
-        report = diagnose(domain, timeout=args.timeout, deep=not args.fast)
+        report = diagnose(domain, timeout=args.timeout, deep=not args.fast,
+                          dkim_selectors=args.dkim_selector)
         if not args.no_verify:
             attach_ownership(report, timeout=args.timeout)
         report["attack_surface"] = attack_surface(report)
